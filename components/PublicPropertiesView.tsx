@@ -26,7 +26,7 @@ import { Property, AppSettings, Lead } from '@/lib/types';
 import { Modal, SmartImage, FormField } from './ui/Shared';
 import { PropertyGallery } from './ui/PropertyGallery';
 import { useToast } from './ui/Toast';
-import { formatWhatsAppNumber, maskPhone } from '@/lib/utils';
+import { formatWhatsAppNumber, maskPhone, formatPropertyExtraDetails } from '@/lib/utils';
 import { db } from '@/lib/supabase-service';
 
 export default function PublicPropertiesView({
@@ -127,9 +127,11 @@ export default function PublicPropertiesView({
 
     const list = properties.filter(p => {
       if (!p.isPublic || p.status !== 'Disponível') return false;
+      const extraDetails = formatPropertyExtraDetails(p).toLowerCase();
       const matchesSearch =
         !term ||
         p.address.toLowerCase().includes(term) ||
+        extraDetails.includes(term) ||
         p.neighborhood.toLowerCase().includes(term) ||
         p.city.toLowerCase().includes(term) ||
         p.type.toLowerCase().includes(term);
@@ -557,9 +559,15 @@ export default function PublicPropertiesView({
                   <div className="text-[0.7rem] font-bold text-primary uppercase tracking-[0.2em] mb-2">
                     {property.type}
                   </div>
-                  <h3 className="text-xl font-black tracking-tight mb-1.5 truncate">
+                  <h3 className="text-xl font-black tracking-tight mb-1 truncate">
                     {property.address}
+                    {property.houseNumber ? `, ${property.houseNumber}` : ''}
                   </h3>
+                  {formatPropertyExtraDetails(property) && (
+                    <p className="text-xs font-bold text-primary truncate mb-1">
+                      {formatPropertyExtraDetails(property)}
+                    </p>
+                  )}
                   <p className="text-sm text-text-muted mb-6">
                     {property.neighborhood}, {property.city}
                   </p>
@@ -685,7 +693,13 @@ export default function PublicPropertiesView({
                   </div>
                   <h2 className="text-2xl font-black tracking-tight">
                     {selectedProperty.address}
+                    {selectedProperty.houseNumber ? `, ${selectedProperty.houseNumber}` : ''}
                   </h2>
+                  {formatPropertyExtraDetails(selectedProperty) && (
+                    <p className="text-sm font-bold text-primary mt-1">
+                      {formatPropertyExtraDetails(selectedProperty)}
+                    </p>
+                  )}
                   <p className="text-text-muted">
                     {selectedProperty.neighborhood}, {selectedProperty.city} -{' '}
                     {selectedProperty.state}

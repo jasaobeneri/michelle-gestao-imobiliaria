@@ -20,7 +20,7 @@ import { Property, AppSettings } from '@/lib/types';
 import { PropertyGallery } from './ui/PropertyGallery';
 import { Modal, FormField } from './ui/Shared';
 import { useToast } from './ui/Toast';
-import { formatWhatsAppNumber, maskPhone } from '@/lib/utils';
+import { formatWhatsAppNumber, maskPhone, formatPropertyExtraDetails } from '@/lib/utils';
 import { db } from '@/lib/supabase-service';
 
 export default function PropertyPublicPageClient({
@@ -181,7 +181,13 @@ export default function PropertyPublicPageClient({
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
                   {property.address}
+                  {property.houseNumber ? `, ${property.houseNumber}` : ''}
                 </h1>
+                {formatPropertyExtraDetails(property) && (
+                  <p className="text-sm font-bold text-primary mt-1.5">
+                    {formatPropertyExtraDetails(property)}
+                  </p>
+                )}
                 <p className="text-sm text-text-muted flex items-center gap-1.5 mt-2">
                   <MapPin size={15} className="text-primary shrink-0" />
                   {property.neighborhood}, {property.city} - {property.state}

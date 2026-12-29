@@ -23,6 +23,9 @@ export const propertySchema = z.object({
   type: z.string().min(1, 'O tipo do imóvel é obrigatório'),
   address: z.string().min(3, 'O endereço é obrigatório'),
   houseNumber: z.string().optional(),
+  complement: z.string().optional(),
+  block: z.string().optional(),
+  condoName: z.string().optional(),
   neighborhood: z.string().min(2, 'Bairro é obrigatório'),
   city: z.string().min(2, 'Cidade é obrigatória'),
   state: z.string().min(2, 'Estado é obrigatório'),
@@ -53,6 +56,9 @@ export type PropertyFormValues = {
   type: string;
   address: string;
   houseNumber?: string;
+  complement?: string;
+  block?: string;
+  condoName?: string;
   neighborhood: string;
   city: string;
   state: string;

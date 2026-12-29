@@ -33,7 +33,13 @@ import { useToast } from './ui/Toast';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { propertySchema, PropertyFormValues } from '@/lib/validations/property';
-import { formatDateBR, createTempId, compareCodes, extractPortfolioCode } from '@/lib/utils';
+import {
+  formatDateBR,
+  createTempId,
+  compareCodes,
+  extractPortfolioCode,
+  formatPropertyExtraDetails,
+} from '@/lib/utils';
 import { uploadMultipleImages } from '@/lib/storage-service';
 
 export default function PropertiesView({
@@ -99,6 +105,9 @@ export default function PropertiesView({
       purpose: 'Aluguel',
       isPublic: false,
       type: 'Casa',
+      complement: '',
+      block: '',
+      condoName: '',
       zipCode: '',
       area: 0,
       bedrooms: 0,
@@ -114,6 +123,7 @@ export default function PropertiesView({
   });
 
   const watchedMainPhoto = watch('mainPhotoUrl');
+  const watchedType = watch('type');
 
   const handleCepChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const digits = e.target.value.replace(/\D/g, '').slice(0, 8);
@@ -257,9 +267,11 @@ export default function PropertiesView({
       const propCode = extractPortfolioCode(p.observations).toLowerCase();
       const ownerCode = (owner?.code || '').toLowerCase();
       const ownerName = (owner?.name || '').toLowerCase();
+      const extraDetails = formatPropertyExtraDetails(p).toLowerCase();
       const matchSearch =
         !term ||
         p.address.toLowerCase().includes(term) ||
+        extraDetails.includes(term) ||
         p.neighborhood.toLowerCase().includes(term) ||
         p.city.toLowerCase().includes(term) ||
         p.type.toLowerCase().includes(term) ||
@@ -318,8 +330,12 @@ export default function PropertiesView({
     }
     const cover = data.mainPhotoUrl || mergedPhotos[0] || '';
 
+    const isApartment = data.type === 'Apartamento';
     const propertyData = {
       ...data,
+      complement: data.complement?.trim() || '',
+      block: isApartment ? data.block?.trim() || '' : '',
+      condoName: isApartment ? data.condoName?.trim() || '' : '',
       area: data.area || 0,
       mainPhotoUrl: cover,
       photos: mergedPhotos,
@@ -353,6 +369,9 @@ export default function PropertiesView({
       type: property.type,
       address: property.address,
       houseNumber: property.houseNumber || '',
+      complement: property.complement || '',
+      block: property.block || '',
+      condoName: property.condoName || '',
       neighborhood: property.neighborhood,
       city: property.city,
       state: property.state,
@@ -387,6 +406,14 @@ export default function PropertiesView({
       purpose: 'Aluguel',
       isPublic: false,
       type: 'Casa',
+      address: '',
+      houseNumber: '',
+      complement: '',
+      block: '',
+      condoName: '',
+      neighborhood: '',
+      city: '',
+      state: '',
       zipCode: '',
       area: 0,
       bedrooms: 0,
@@ -597,6 +624,11 @@ export default function PropertiesView({
                     {property.address}
                     {property.houseNumber ? `, ${property.houseNumber}` : ''}
                   </h3>
+                  {formatPropertyExtraDetails(property) && (
+                    <p className="text-xs font-semibold text-primary/90 truncate mb-1">
+                      {formatPropertyExtraDetails(property)}
+                    </p>
+                  )}
                   <p className="text-xs text-text-muted mb-1.5">
                     {property.neighborhood}, {property.city}
                   </p>
@@ -742,6 +774,11 @@ export default function PropertiesView({
                         {property.address}
                         {property.houseNumber ? `, ${property.houseNumber}` : ''}
                       </div>
+                      {formatPropertyExtraDetails(property) && (
+                        <div className="text-[0.7rem] font-semibold text-primary">
+                          {formatPropertyExtraDetails(property)}
+                        </div>
+                      )}
                       <div className="text-[0.7rem] text-text-muted">
                         {property.neighborhood}, {property.city}
                       </div>
@@ -978,6 +1015,39 @@ export default function PropertiesView({
                 error={errors.houseNumber?.message}
                 {...register('houseNumber')}
               />
+
+              <div className="md:col-span-3">
+                <FormField
+                  label="Complemento"
+                  placeholder={
+                    watchedType === 'Apartamento'
+                      ? 'Ex: Apto 301, Cobertura, Box 12'
+                      : 'Ex: Casa B, Fundos, Sala 201'
+                  }
+                  error={errors.complement?.message}
+                  {...register('complement')}
+                />
+              </div>
+
+              {watchedType === 'Apartamento' && (
+                <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-primary/5 border border-primary/20 rounded-2xl">
+                  <div className="md:col-span-2 text-[0.68rem] font-black text-primary uppercase tracking-widest">
+                    Dados do Condomínio / Apartamento
+                  </div>
+                  <FormField
+                    label="Nome do Condomínio"
+                    placeholder="Ex: Condomínio Residencial Parque São Pedro"
+                    error={errors.condoName?.message}
+                    {...register('condoName')}
+                  />
+                  <FormField
+                    label="Bloco / Torre"
+                    placeholder="Ex: Bloco A, Bloco 6B, Torre Sul"
+                    error={errors.block?.message}
+                    {...register('block')}
+                  />
+                </div>
+              )}
 
               <FormField
                 label="Bairro *"
@@ -1323,6 +1393,11 @@ export default function PropertiesView({
                     {viewingProperty.address}
                     {viewingProperty.houseNumber ? `, ${viewingProperty.houseNumber}` : ''}
                   </h2>
+                  {formatPropertyExtraDetails(viewingProperty) && (
+                    <p className="text-sm font-bold text-primary mt-1">
+                      {formatPropertyExtraDetails(viewingProperty)}
+                    </p>
+                  )}
                   <p className="text-text-muted">
                     {viewingProperty.neighborhood}, {viewingProperty.city} -{' '}
                     {viewingProperty.state}

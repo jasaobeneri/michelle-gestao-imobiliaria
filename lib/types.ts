@@ -73,6 +73,9 @@ export type Property = {
   type: 'Casa' | 'Apartamento' | 'Kitnet' | 'JK' | 'Terreno' | 'Comercial';
   address: string;
   houseNumber?: string;
+  complement?: string;
+  block?: string;
+  condoName?: string;
   neighborhood: string;
   city: string;
   state: string;

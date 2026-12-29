@@ -147,3 +147,24 @@ export function compareCodes(
   const cmp = a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' });
   return direction === 'asc' ? cmp : -cmp;
 }
+
+/**
+ * Monta linha resumida com Nome do Condomínio, Bloco e Complemento do imóvel quando informados.
+ */
+export function formatPropertyExtraDetails(property: {
+  condoName?: string | null;
+  block?: string | null;
+  complement?: string | null;
+}): string {
+  const parts: string[] = [];
+  const condo = property.condoName?.trim();
+  const block = property.block?.trim();
+  const comp = property.complement?.trim();
+
+  if (condo) parts.push(condo);
+  if (block) {
+    parts.push(/^(bloco|bl\.?|torre)\b/i.test(block) ? block : `Bloco ${block}`);
+  }
+  if (comp) parts.push(comp);
+  return parts.join(' · ');
+}

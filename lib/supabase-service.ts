@@ -80,6 +80,45 @@ const writeLocalList = <T>(key: string, items: T[]) => {
   }
 };
 
+const PROPERTY_META_REGEX = /\n?\[MetaImovel:\s*(\{[^\n]*\})\]\s*$/;
+
+const stripPropertyMetaTag = (observations?: string | null): string => {
+  if (!observations) return '';
+  return observations.replace(PROPERTY_META_REGEX, '').trimEnd();
+};
+
+const embedPropertyMetaTag = (
+  cleanObservations: string,
+  meta: { complement?: string; block?: string; condoName?: string }
+): string => {
+  const payload: Record<string, string> = {};
+  if (meta.complement?.trim()) payload.complement = meta.complement.trim();
+  if (meta.block?.trim()) payload.block = meta.block.trim();
+  if (meta.condoName?.trim()) payload.condoName = meta.condoName.trim();
+  if (Object.keys(payload).length === 0) return cleanObservations;
+  const tag = `[MetaImovel: ${JSON.stringify(payload)}]`;
+  return cleanObservations ? `${cleanObservations}\n${tag}` : tag;
+};
+
+const hydratePropertyMeta = (prop: Property): Property => {
+  const rawObs = prop.observations || '';
+  const match = rawObs.match(PROPERTY_META_REGEX);
+  if (!match) return prop;
+  let parsed: { complement?: string; block?: string; condoName?: string } = {};
+  try {
+    parsed = JSON.parse(match[1]);
+  } catch {
+    parsed = {};
+  }
+  return {
+    ...prop,
+    complement: prop.complement || parsed.complement || '',
+    block: prop.block || parsed.block || '',
+    condoName: prop.condoName || parsed.condoName || '',
+    observations: stripPropertyMetaTag(rawObs),
+  };
+};
+
 export const db = {
   owners: {
     async getAll() {
@@ -143,28 +182,62 @@ export const db = {
   },
   properties: {
     async getPublic() {
-      const { data, error } = await getClient()
+      const client = getClient();
+      const fullCols =
+        'id, type, address, house_number, complement, block, condo_name, neighborhood, city, state, zip_code, area, bedrooms, bathrooms, parking_spots, rent_value, adjusted_rent_value, iptu_value, condo_value, status, observations, external_link, video_link, is_public, purpose, sale_value, photos, main_photo_url';
+      const legacyCols =
+        'id, type, address, house_number, neighborhood, city, state, zip_code, area, bedrooms, bathrooms, parking_spots, rent_value, adjusted_rent_value, iptu_value, condo_value, status, observations, external_link, video_link, is_public, purpose, sale_value, photos, main_photo_url';
+
+      const { data, error } = await client
         .from('properties')
-        .select(
-          'id, type, address, house_number, neighborhood, city, state, zip_code, area, bedrooms, bathrooms, parking_spots, rent_value, adjusted_rent_value, iptu_value, condo_value, status, observations, external_link, video_link, is_public, purpose, sale_value, photos, main_photo_url'
-        )
+        .select(fullCols)
         .eq('is_public', true)
         .eq('status', 'Disponível')
         .order('created_at', { ascending: false });
-      if (error) throw error;
-      return toCamel(data ?? []) as Property[];
+
+      if (!error) {
+        return ((toCamel(data ?? []) as Property[]) || []).map(hydratePropertyMeta);
+      }
+      if (isMissingTableOrColumnError(error)) {
+        const retry = await client
+          .from('properties')
+          .select(legacyCols)
+          .eq('is_public', true)
+          .eq('status', 'Disponível')
+          .order('created_at', { ascending: false });
+        if (retry.error) throw retry.error;
+        return ((toCamel(retry.data ?? []) as Property[]) || []).map(hydratePropertyMeta);
+      }
+      throw error;
     },
     async getPublicById(id: string): Promise<Property | null> {
-      const { data, error } = await getClient()
+      const client = getClient();
+      const fullCols =
+        'id, type, address, house_number, complement, block, condo_name, neighborhood, city, state, zip_code, area, bedrooms, bathrooms, parking_spots, rent_value, adjusted_rent_value, iptu_value, condo_value, status, observations, external_link, video_link, is_public, purpose, sale_value, photos, main_photo_url';
+      const legacyCols =
+        'id, type, address, house_number, neighborhood, city, state, zip_code, area, bedrooms, bathrooms, parking_spots, rent_value, adjusted_rent_value, iptu_value, condo_value, status, observations, external_link, video_link, is_public, purpose, sale_value, photos, main_photo_url';
+
+      const { data, error } = await client
         .from('properties')
-        .select(
-          'id, type, address, house_number, neighborhood, city, state, zip_code, area, bedrooms, bathrooms, parking_spots, rent_value, adjusted_rent_value, iptu_value, condo_value, status, observations, external_link, video_link, is_public, purpose, sale_value, photos, main_photo_url'
-        )
+        .select(fullCols)
         .eq('id', id)
         .eq('is_public', true)
         .maybeSingle();
-      if (error) throw error;
-      return data ? (toCamel(data) as Property) : null;
+
+      if (!error) {
+        return data ? hydratePropertyMeta(toCamel(data) as Property) : null;
+      }
+      if (isMissingTableOrColumnError(error)) {
+        const retry = await client
+          .from('properties')
+          .select(legacyCols)
+          .eq('id', id)
+          .eq('is_public', true)
+          .maybeSingle();
+        if (retry.error) throw retry.error;
+        return retry.data ? hydratePropertyMeta(toCamel(retry.data) as Property) : null;
+      }
+      throw error;
     },
     async getAll() {
       const { data, error } = await getClient()
@@ -172,27 +245,82 @@ export const db = {
         .select('*')
         .order('created_at', { ascending: false });
       if (error) throw error;
-      return toCamel(data ?? []) as Property[];
+      return ((toCamel(data ?? []) as Property[]) || []).map(hydratePropertyMeta);
     },
     async create(property: Omit<Property, 'id'>) {
-      const payload = { area: 0, zip_code: '', ...toSnake(property) };
-      const { data, error } = await getClient()
+      const client = getClient();
+      const cleanedObs = stripPropertyMetaTag(property.observations);
+      const payload = {
+        area: 0,
+        zip_code: '',
+        ...toSnake({ ...property, observations: cleanedObs }),
+      };
+      const { data, error } = await client
         .from('properties')
         .insert(payload)
         .select()
         .maybeSingle();
-      if (error) throw error;
-      return toCamel(data) as Property;
+      if (!error) return hydratePropertyMeta(toCamel(data) as Property);
+
+      if (isMissingTableOrColumnError(error)) {
+        const { complement, block, condo_name, ...legacyPayload } = payload;
+        legacyPayload.observations = embedPropertyMetaTag(cleanedObs, {
+          complement: property.complement,
+          block: property.block,
+          condoName: property.condoName,
+        });
+        const retry = await client
+          .from('properties')
+          .insert(legacyPayload)
+          .select()
+          .maybeSingle();
+        if (retry.error) throw retry.error;
+        return hydratePropertyMeta(toCamel(retry.data) as Property);
+      }
+      throw error;
     },
     async update(id: string, property: Partial<Property>) {
-      const { data, error } = await getClient()
+      const client = getClient();
+      const nextPayload =
+        property.observations !== undefined
+          ? { ...property, observations: stripPropertyMetaTag(property.observations) }
+          : property;
+      const snake = toSnake(nextPayload);
+      const { data, error } = await client
         .from('properties')
-        .update(toSnake(property))
+        .update(snake)
         .eq('id', id)
         .select()
         .maybeSingle();
-      if (error) throw error;
-      return toCamel(data) as Property;
+      if (!error) return hydratePropertyMeta(toCamel(data) as Property);
+
+      if (isMissingTableOrColumnError(error)) {
+        const { complement, block, condo_name, ...legacyPayload } = snake;
+        if (
+          property.complement !== undefined ||
+          property.block !== undefined ||
+          property.condoName !== undefined ||
+          property.observations !== undefined
+        ) {
+          legacyPayload.observations = embedPropertyMetaTag(
+            stripPropertyMetaTag(property.observations),
+            {
+              complement: property.complement,
+              block: property.block,
+              condoName: property.condoName,
+            }
+          );
+        }
+        const retry = await client
+          .from('properties')
+          .update(legacyPayload)
+          .eq('id', id)
+          .select()
+          .maybeSingle();
+        if (retry.error) throw retry.error;
+        return hydratePropertyMeta(toCamel(retry.data) as Property);
+      }
+      throw error;
     },
     async delete(id: string) {
       const { error } = await getClient().from('properties').delete().eq('id', id);

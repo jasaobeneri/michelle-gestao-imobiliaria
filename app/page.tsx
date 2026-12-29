@@ -24,6 +24,10 @@ import {
   KeyRound,
   ArrowLeft,
   CheckCircle2,
+  Check,
+  CheckCheck,
+  Trash2,
+  RotateCcw,
   Eye,
   EyeOff,
   Sparkles,
@@ -151,6 +155,34 @@ export default function MichelleApp() {
   const [isSavingRecoveredPassword, setIsSavingRecoveredPassword] = useState(false);
 
   const [showNotifications, setShowNotifications] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
+  const [readNotifIds, setReadNotifIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem('michelle_notif_read');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem('michelle_notif_dismissed');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const persistNotifStorage = (key: string, list: string[]) => {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(key, JSON.stringify(list));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
 
   const {
     isLoggedIn,
@@ -243,13 +275,18 @@ export default function MichelleApp() {
     }[] = [];
 
     if (newLeadsCount > 0) {
-      alerts.push({
-        id: 'new-leads',
-        title: 'Novos Leads / Visitas',
-        detail: `${newLeadsCount} contato(s) novo(s) aguardando atendimento`,
-        type: 'lead',
-        targetView: 'leads',
-      });
+      leads
+        .filter(l => l.status === 'Novo')
+        .forEach(l => {
+          alerts.push({
+            id: `lead-${l.id}`,
+            title:
+              l.type === 'Captacao' ? 'Nova Captação de Imóvel' : 'Novo Interesse / Visita',
+            detail: `${l.name}${l.propertyTitle ? ` — ${l.propertyTitle}` : ''}`,
+            type: 'lead',
+            targetView: 'leads',
+          });
+        });
     }
 
     const today = new Date();
@@ -267,7 +304,7 @@ export default function MichelleApp() {
           const refDate = new Date(`${refStr.slice(0, 10)}T12:00:00`);
           if (!isNaN(refDate.getTime()) && differenceInMonths(today, refDate) >= 11) {
             alerts.push({
-              id: `adj-${c.id}`,
+              id: `adj-${c.id}-${refStr.slice(0, 7)}`,
               title: 'Reajuste anual pendente',
               detail: `${prop?.address || 'Imóvel'} (${c.adjustmentIndex || 'IGP-M'})`,
               type: 'reajuste',
@@ -286,7 +323,7 @@ export default function MichelleApp() {
 
         if (!isNaN(endDate.getTime()) && endDate >= today && endDate <= next30) {
           alerts.push({
-            id: `cont-${c.id}`,
+            id: `cont-${c.id}-${s.slice(0, 10)}`,
             title: 'Contrato vencendo',
             detail: `${prop?.address || 'Imóvel'} em ${endDate.toLocaleDateString('pt-BR')}`,
             type: 'vencendo',
@@ -310,7 +347,70 @@ export default function MichelleApp() {
     }
 
     return alerts;
-  }, [contracts, payments, propertyMap, contractMap, newLeadsCount, isBroker]);
+  }, [contracts, payments, propertyMap, contractMap, newLeadsCount, leads, isBroker]);
+
+  const readNotifSet = useMemo(() => new Set(readNotifIds), [readNotifIds]);
+  const dismissedNotifSet = useMemo(() => new Set(dismissedNotifIds), [dismissedNotifIds]);
+
+  const activeNotifications = useMemo(
+    () => notifications.filter(n => !dismissedNotifSet.has(n.id)),
+    [notifications, dismissedNotifSet]
+  );
+
+  const unreadNotifications = useMemo(
+    () => activeNotifications.filter(n => !readNotifSet.has(n.id)),
+    [activeNotifications, readNotifSet]
+  );
+
+  const visibleNotifications = useMemo(
+    () => (notifFilter === 'unread' ? unreadNotifications : activeNotifications),
+    [notifFilter, unreadNotifications, activeNotifications]
+  );
+
+  const clearedActiveCount = notifications.length - activeNotifications.length;
+
+  const markNotificationRead = (id: string, shouldBeRead = true) => {
+    setReadNotifIds(prev => {
+      const next = shouldBeRead
+        ? prev.includes(id)
+          ? prev
+          : [...prev, id]
+        : prev.filter(item => item !== id);
+      persistNotifStorage('michelle_notif_read', next);
+      return next;
+    });
+  };
+
+  const markAllNotificationsRead = () => {
+    setReadNotifIds(prev => {
+      const merged = Array.from(new Set([...prev, ...activeNotifications.map(n => n.id)]));
+      persistNotifStorage('michelle_notif_read', merged);
+      return merged;
+    });
+  };
+
+  const dismissNotification = (id: string) => {
+    setDismissedNotifIds(prev => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      persistNotifStorage('michelle_notif_dismissed', next);
+      return next;
+    });
+  };
+
+  const clearAllNotifications = () => {
+    const idsToClear = visibleNotifications.map(n => n.id);
+    if (idsToClear.length === 0) return;
+    setDismissedNotifIds(prev => {
+      const merged = Array.from(new Set([...prev, ...idsToClear]));
+      persistNotifStorage('michelle_notif_dismissed', merged);
+      return merged;
+    });
+  };
+
+  const restoreClearedNotifications = () => {
+    setDismissedNotifIds([]);
+    persistNotifStorage('michelle_notif_dismissed', []);
+  };
 
   const handleLoginFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1008,8 +1108,10 @@ export default function MichelleApp() {
               }`}
             >
               <Bell size={18} />
-              {notifications.length > 0 && (
-                <span className="absolute top-2 right-2 w-2 h-2 bg-danger rounded-full border-2 border-bg animate-pulse" />
+              {unreadNotifications.length > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-danger text-white text-[0.6rem] font-black rounded-full border-2 border-bg flex items-center justify-center">
+                  {unreadNotifications.length > 99 ? '99+' : unreadNotifications.length}
+                </span>
               )}
             </button>
 
@@ -1019,52 +1121,195 @@ export default function MichelleApp() {
                   initial={{ opacity: 0, y: 10, scale: 0.95 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                  className="absolute right-0 top-12 w-80 bg-surface border border-border rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.4)] z-[60] overflow-hidden"
+                  className="absolute right-0 top-12 w-[calc(100vw-2rem)] sm:w-96 max-w-md bg-surface border border-border rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.4)] z-[60] overflow-hidden"
                 >
-                  <div className="p-4 border-b border-border bg-surface2 flex items-center justify-between">
-                    <span className="text-xs font-black uppercase tracking-widest text-primary">
-                      Notificações
-                    </span>
-                    <span className="text-[0.65rem] bg-danger/10 text-danger px-2 py-0.5 rounded-full font-bold">
-                      {notifications.length} Alertas
-                    </span>
+                  <div className="p-4 border-b border-border bg-surface2 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-widest text-primary">
+                        Notificações
+                      </span>
+                      <span
+                        className={`text-[0.65rem] px-2.5 py-0.5 rounded-full font-bold ${
+                          unreadNotifications.length > 0
+                            ? 'bg-danger/10 text-danger'
+                            : 'bg-success/10 text-success'
+                        }`}
+                      >
+                        {unreadNotifications.length} não{' '}
+                        {unreadNotifications.length === 1 ? 'lida' : 'lidas'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex bg-surface border border-border rounded-xl p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setNotifFilter('all')}
+                          className={`px-2.5 py-1 rounded-lg text-[0.68rem] font-bold transition-all ${
+                            notifFilter === 'all'
+                              ? 'bg-primary text-white'
+                              : 'text-text-muted hover:text-text'
+                          }`}
+                        >
+                          Todas ({activeNotifications.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNotifFilter('unread')}
+                          className={`px-2.5 py-1 rounded-lg text-[0.68rem] font-bold transition-all ${
+                            notifFilter === 'unread'
+                              ? 'bg-primary text-white'
+                              : 'text-text-muted hover:text-text'
+                          }`}
+                        >
+                          Não lidas ({unreadNotifications.length})
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {unreadNotifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={markAllNotificationsRead}
+                            title="Marcar todas como lidas"
+                            className="px-2 py-1 rounded-lg bg-surface border border-border text-[0.65rem] font-bold text-text-soft hover:text-primary hover:border-primary/40 transition-all inline-flex items-center gap-1"
+                          >
+                            <CheckCheck size={12} /> Lidas
+                          </button>
+                        )}
+                        {visibleNotifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={clearAllNotifications}
+                            title="Limpar notificações exibidas"
+                            className="px-2 py-1 rounded-lg bg-surface border border-border text-[0.65rem] font-bold text-text-soft hover:text-danger hover:border-danger/40 transition-all inline-flex items-center gap-1"
+                          >
+                            <Trash2 size={12} /> Limpar
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
+
                   <div className="max-h-[360px] overflow-y-auto custom-scrollbar">
-                    {notifications.length === 0 ? (
-                      <div className="p-10 text-center text-text-muted text-xs italic">
-                        Nenhuma nova notificação
+                    {visibleNotifications.length === 0 ? (
+                      <div className="p-10 text-center text-text-muted text-xs space-y-2">
+                        <p className="italic">
+                          {notifFilter === 'unread'
+                            ? 'Nenhuma notificação não lida'
+                            : 'Nenhuma notificação no painel'}
+                        </p>
+                        {notifFilter === 'unread' && activeNotifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setNotifFilter('all')}
+                            className="text-primary font-bold hover:underline block mx-auto"
+                          >
+                            Ver todas ({activeNotifications.length})
+                          </button>
+                        )}
                       </div>
                     ) : (
-                      notifications.map(n => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveView(n.targetView);
-                            setShowNotifications(false);
-                          }}
-                          className="w-full text-left p-4 border-b border-border hover:bg-surface2 transition-all cursor-pointer group"
-                        >
-                          <div className="flex gap-3">
-                            <div
-                              className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
-                                n.type === 'atrasado' ? 'bg-danger' : 'bg-primary'
-                              }`}
-                            />
-                            <div>
-                              <div className="text-[0.7rem] font-bold uppercase tracking-wide group-hover:text-primary transition-colors">
-                                {n.title}
+                      visibleNotifications.map(n => {
+                        const isRead = readNotifSet.has(n.id);
+                        return (
+                          <div
+                            key={n.id}
+                            className={`p-3.5 border-b border-border transition-all flex items-start justify-between gap-2 group ${
+                              isRead
+                                ? 'bg-surface/60 opacity-75 hover:opacity-100 hover:bg-surface2/60'
+                                : 'bg-primary/[0.04] hover:bg-surface2'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                markNotificationRead(n.id, true);
+                                setActiveView(n.targetView);
+                                setShowNotifications(false);
+                              }}
+                              className="flex-1 text-left flex gap-3 cursor-pointer min-w-0"
+                            >
+                              <div
+                                className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                                  isRead
+                                    ? 'bg-text-muted/40'
+                                    : n.type === 'atrasado'
+                                    ? 'bg-danger'
+                                    : 'bg-primary'
+                                }`}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span
+                                    className={`text-[0.7rem] uppercase tracking-wide group-hover:text-primary transition-colors ${
+                                      isRead ? 'font-semibold text-text-soft' : 'font-black text-text'
+                                    }`}
+                                  >
+                                    {n.title}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[0.58rem] font-bold uppercase ${
+                                      isRead
+                                        ? 'bg-surface2 text-text-muted border border-border'
+                                        : 'bg-primary/15 text-primary'
+                                    }`}
+                                  >
+                                    {isRead ? 'Lida' : 'Não lida'}
+                                  </span>
+                                </div>
+                                <div className="text-[0.74rem] text-text-muted mt-1 leading-relaxed break-words">
+                                  {n.detail}
+                                </div>
                               </div>
-                              <div className="text-[0.75rem] text-text-muted mt-1 leading-relaxed">
-                                {n.detail}
-                              </div>
+                            </button>
+
+                            <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  markNotificationRead(n.id, !isRead);
+                                }}
+                                title={isRead ? 'Marcar como não lida' : 'Marcar como lida'}
+                                className={`p-1.5 rounded-lg border transition-all ${
+                                  isRead
+                                    ? 'bg-surface2 border-border text-text-muted hover:text-primary hover:border-primary/40'
+                                    : 'bg-primary/10 border-primary/25 text-primary hover:bg-primary hover:text-white'
+                                }`}
+                              >
+                                {isRead ? <RotateCcw size={12} /> : <Check size={12} />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  dismissNotification(n.id);
+                                }}
+                                title="Limpar notificação"
+                                className="p-1.5 rounded-lg bg-surface2 border border-border text-text-muted hover:text-danger hover:border-danger/40 transition-all"
+                              >
+                                <X size={12} />
+                              </button>
                             </div>
                           </div>
-                        </button>
-                      ))
+                        );
+                      })
                     )}
                   </div>
-                  <div className="p-3 bg-surface2 text-center">
+
+                  <div className="p-3 bg-surface2 flex items-center justify-between gap-2">
+                    {clearedActiveCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={restoreClearedNotifications}
+                        className="text-[0.65rem] font-bold text-primary hover:underline inline-flex items-center gap-1"
+                      >
+                        <RotateCcw size={11} /> Restaurar limpas ({clearedActiveCount})
+                      </button>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowNotifications(false)}
