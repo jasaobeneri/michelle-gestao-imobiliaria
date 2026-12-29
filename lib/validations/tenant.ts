@@ -3,9 +3,21 @@ import { z } from 'zod';
 export const tenantSchema = z.object({
   id: z.string().optional(),
   name: z.string().min(3, 'O nome deve conter pelo menos 3 caracteres'),
-  cpf: z.string().min(11, 'CPF/CNPJ deve conter no mínimo 11 caracteres'),
+  cpf: z
+    .string()
+    .refine(
+      val => !val || val.replace(/\D/g, '').length >= 11,
+      'CPF/CNPJ deve conter no mínimo 11 dígitos'
+    )
+    .default(''),
   rg: z.string().optional(),
-  phone: z.string().min(10, 'Telefone inválido'),
+  phone: z
+    .string()
+    .refine(
+      val => !val || val.replace(/\D/g, '').length >= 10,
+      'Telefone deve conter no mínimo 10 dígitos'
+    )
+    .default(''),
   email: z.string().email('E-mail inválido').optional().or(z.literal('')),
   profession: z.string().optional(),
   income: z.coerce.number().min(0, 'A renda não pode ser negativa').optional(),

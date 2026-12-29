@@ -161,6 +161,7 @@ export default function MichelleApp() {
     loginError,
     isLoading,
     isDataLoading,
+    isImportingPortfolio,
     owners,
     tenants,
     properties,
@@ -199,6 +200,7 @@ export default function MichelleApp() {
     handleAddReceipt,
     handleUpdateReceipt,
     handleDeleteReceipt,
+    handleImportPortfolio,
   } = useRealEstateData();
 
   const propertyMap = useMemo(() => new Map(properties.map(p => [p.id, p])), [properties]);
@@ -1096,6 +1098,8 @@ export default function MichelleApp() {
                   payments={payments}
                   onNewOwner={() => setActiveView('owners')}
                   onNewTenant={() => setActiveView('tenants')}
+                  onImportPortfolio={!isBroker ? handleImportPortfolio : undefined}
+                  isImportingPortfolio={isImportingPortfolio}
                 />
               )}
               {activeView === 'leads' && (
@@ -1220,6 +1224,8 @@ export default function MichelleApp() {
                     setSettings(saved);
                     localStorage.setItem('michelle_settings', JSON.stringify(saved));
                   }}
+                  onImportPortfolio={!isBroker ? handleImportPortfolio : undefined}
+                  isImportingPortfolio={isImportingPortfolio}
                 />
               )}
             </motion.div>

@@ -13,7 +13,16 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { Wallet, Home, CalendarClock, AlertCircle, Plus, BarChart3, PieChart } from 'lucide-react';
+import {
+  Wallet,
+  Home,
+  CalendarClock,
+  AlertCircle,
+  Plus,
+  BarChart3,
+  PieChart,
+  UploadCloud,
+} from 'lucide-react';
 import { Owner, Tenant, Property, Contract, Payment } from '@/lib/types';
 import { StatCard, Panel } from './ui/Shared';
 
@@ -25,6 +34,8 @@ export default function DashboardView({
   payments,
   onNewOwner,
   onNewTenant,
+  onImportPortfolio,
+  isImportingPortfolio = false,
 }: {
   owners: Owner[];
   tenants: Tenant[];
@@ -33,6 +44,8 @@ export default function DashboardView({
   payments: Payment[];
   onNewOwner: () => void;
   onNewTenant: () => void;
+  onImportPortfolio?: () => Promise<void> | void;
+  isImportingPortfolio?: boolean;
 }) {
   const propertyMap = useMemo(() => new Map(properties.map(p => [p.id, p])), [properties]);
   const ownerMap = useMemo(() => new Map(owners.map(o => [o.id, o])), [owners]);
@@ -213,6 +226,31 @@ export default function DashboardView({
           </button>
         </div>
       </div>
+
+      {onImportPortfolio && properties.length < 43 && (
+        <div className="p-5 bg-primary/10 border border-primary/35 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-sm font-bold text-text flex items-center gap-2">
+              <UploadCloud size={18} className="text-primary shrink-0" />
+              Carteira da Planilha Pronta para Importação
+            </div>
+            <p className="text-xs text-text-soft leading-relaxed">
+              Importe com 1 clique os <strong>33 proprietários</strong>, <strong>43 imóveis</strong>{' '}
+              (38 alugados + 5 disponíveis), <strong>38 inquilinos</strong> e{' '}
+              <strong>38 contratos</strong> da relação de imóveis (sem duplicar cadastros existentes).
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isImportingPortfolio}
+            onClick={onImportPortfolio}
+            className="px-5 py-3 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl font-bold text-xs sm:text-sm hover:opacity-95 transition-all flex items-center justify-center gap-2 shrink-0 disabled:opacity-60"
+          >
+            <UploadCloud size={16} />
+            {isImportingPortfolio ? 'Importando carteira...' : 'Importar Carteira (43 Imóveis)'}
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard

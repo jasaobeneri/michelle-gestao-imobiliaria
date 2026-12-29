@@ -13,6 +13,7 @@ import {
   Inspection,
 } from '@/lib/types';
 import { db } from '@/lib/supabase-service';
+import { importPortfolioToSupabase } from '@/lib/portfolio-seed';
 import { getSupabase } from '@/lib/supabase';
 import { useToast } from '@/components/ui/Toast';
 
@@ -33,6 +34,7 @@ export function useRealEstateData() {
   const [loginError, setLoginError] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isDataLoading, setIsDataLoading] = useState(true);
+  const [isImportingPortfolio, setIsImportingPortfolio] = useState(false);
 
   // Centralized State
   const [owners, setOwners] = useState<Owner[]>([]);
@@ -818,6 +820,46 @@ export function useRealEstateData() {
     }
   };
 
+  // --- Importação em Lote da Planilha da Carteira ---
+  const handleImportPortfolio = async () => {
+    if (isImportingPortfolio) return;
+    setIsImportingPortfolio(true);
+    try {
+      const summary = await importPortfolioToSupabase();
+      const [o, t, p, c] = await Promise.all([
+        db.owners.getAll(),
+        db.tenants.getAll(),
+        db.properties.getAll(),
+        db.contracts.getAll(),
+      ]);
+      setOwners(o);
+      setTenants(t);
+      setProperties(p);
+      setContracts(c);
+
+      const totalAdded =
+        summary.createdOwners +
+        summary.createdProperties +
+        summary.createdTenants +
+        summary.createdContracts;
+
+      if (totalAdded === 0) {
+        toast.info('Todos os registros da planilha já estão cadastrados no sistema!');
+      } else {
+        toast.success(
+          `Carteira importada: ${summary.createdOwners} proprietários, ${summary.createdProperties} imóveis, ${summary.createdTenants} inquilinos e ${summary.createdContracts} contratos!`
+        );
+      }
+    } catch (error: any) {
+      console.warn('Erro ao importar carteira:', error);
+      toast.error(
+        'Erro ao importar carteira: ' + (error?.message || 'Verifique sua conexão e permissões.')
+      );
+    } finally {
+      setIsImportingPortfolio(false);
+    }
+  };
+
   return {
     isLoggedIn,
     isPasswordRecovery,
@@ -827,6 +869,7 @@ export function useRealEstateData() {
     loginError,
     isLoading,
     isDataLoading,
+    isImportingPortfolio,
     owners,
     tenants,
     properties,
@@ -872,5 +915,6 @@ export function useRealEstateData() {
     handleAddReceipt,
     handleUpdateReceipt,
     handleDeleteReceipt,
+    handleImportPortfolio,
   };
 }

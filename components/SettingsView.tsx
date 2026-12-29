@@ -18,6 +18,7 @@ import {
   Link2,
   Database,
   Download,
+  UploadCloud,
 } from 'lucide-react';
 import { Panel, FormField } from './ui/Shared';
 import { AdminUser, AppSettings, User } from '@/lib/types';
@@ -36,6 +37,8 @@ export default function SettingsView({
   onUpdateUser,
   onDeleteUser,
   onSaveSettings,
+  onImportPortfolio,
+  isImportingPortfolio = false,
 }: {
   adminUsers: AdminUser[];
   currentUser?: User | null;
@@ -51,6 +54,8 @@ export default function SettingsView({
   ) => Promise<void> | void;
   onDeleteUser: (id: string) => Promise<void> | void;
   onSaveSettings?: () => Promise<void>;
+  onImportPortfolio?: () => Promise<void> | void;
+  isImportingPortfolio?: boolean;
 }) {
   const { toast, confirm } = useToast();
   const isBrokerOnly = currentUser?.role === 'Corretor';
@@ -527,6 +532,19 @@ export default function SettingsView({
                 >
                   <Download size={18} /> Baixar Backup Geral (JSON)
                 </button>
+                {onImportPortfolio && (
+                  <button
+                    type="button"
+                    disabled={isImportingPortfolio}
+                    onClick={onImportPortfolio}
+                    className="w-full py-3.5 bg-primary/10 border border-primary/40 text-primary rounded-xl font-bold text-sm hover:bg-primary hover:text-white transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    <UploadCloud size={18} />
+                    {isImportingPortfolio
+                      ? 'Importando carteira da planilha...'
+                      : 'Sincronizar Carteira da Planilha (43 Imóveis)'}
+                  </button>
+                )}
               </div>
             </Panel>
           )}
