@@ -39,6 +39,8 @@ import {
   compareCodes,
   extractPortfolioCode,
   formatPropertyExtraDetails,
+  normalizeOwnerBaseCode,
+  generatePropertyCodeForOwner,
 } from '@/lib/utils';
 import { uploadMultipleImages } from '@/lib/storage-service';
 
@@ -105,6 +107,7 @@ export default function PropertiesView({
       purpose: 'Aluguel',
       isPublic: false,
       type: 'Casa',
+      code: '',
       complement: '',
       block: '',
       condoName: '',
@@ -124,6 +127,36 @@ export default function PropertiesView({
 
   const watchedMainPhoto = watch('mainPhotoUrl');
   const watchedType = watch('type');
+  const watchedOwnerId = watch('ownerId');
+  const watchedCode = watch('code');
+
+  const ownerMap = useMemo(() => new Map(owners.map(o => [o.id, o])), [owners]);
+
+  // Auto-gera o código interno próprio do imóvel (ex: 026.01, 026.02) ao escolher o proprietário
+  React.useEffect(() => {
+    if (!isModalOpen || !watchedOwnerId) return;
+    const selectedOwner = ownerMap.get(watchedOwnerId);
+    if (!selectedOwner) return;
+    const base = normalizeOwnerBaseCode(selectedOwner.code);
+    if (!base) return;
+
+    const currentTrimmed = (watchedCode || '').trim();
+    if (
+      editingProperty &&
+      editingProperty.ownerId === watchedOwnerId &&
+      currentTrimmed.startsWith(`${base}.`)
+    ) {
+      return;
+    }
+
+    if (!currentTrimmed || !currentTrimmed.startsWith(`${base}.`)) {
+      const ownerProps = properties.filter(p => p.ownerId === watchedOwnerId);
+      const nextCode = generatePropertyCodeForOwner(base, ownerProps, editingProperty?.id);
+      if (nextCode && nextCode !== currentTrimmed) {
+        setValue('code', nextCode);
+      }
+    }
+  }, [isModalOpen, watchedOwnerId, watchedCode, ownerMap, properties, editingProperty, setValue]);
 
   const handleCepChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const digits = e.target.value.replace(/\D/g, '').slice(0, 8);
@@ -253,18 +286,24 @@ export default function PropertiesView({
     setAdjustingProperty(null);
   };
 
-  const ownerMap = useMemo(() => new Map(owners.map(o => [o.id, o])), [owners]);
-
-  const getPropertyOwnerCode = (p: Property): string => {
+  const getPropertyDisplayCode = (p: Property): string => {
+    if (p.code?.trim()) return p.code.trim();
+    const legacy = extractPortfolioCode(p.observations);
+    if (legacy) return legacy;
     const owner = ownerMap.get(p.ownerId);
-    return owner?.code?.trim() || extractPortfolioCode(p.observations);
+    const base = normalizeOwnerBaseCode(owner?.code);
+    return base ? `${base}.01` : '';
   };
 
   const filteredProperties = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     const list = properties.filter(p => {
       const owner = ownerMap.get(p.ownerId);
-      const propCode = extractPortfolioCode(p.observations).toLowerCase();
+      const propCode = (
+        p.code?.trim() ||
+        extractPortfolioCode(p.observations) ||
+        ''
+      ).toLowerCase();
       const ownerCode = (owner?.code || '').toLowerCase();
       const ownerName = (owner?.name || '').toLowerCase();
       const extraDetails = formatPropertyExtraDetails(p).toLowerCase();
@@ -288,19 +327,19 @@ export default function PropertiesView({
     return [...list].sort((a, b) => {
       const ownerA = ownerMap.get(a.ownerId);
       const ownerB = ownerMap.get(b.ownerId);
-      const codeA = ownerA?.code?.trim() || extractPortfolioCode(a.observations);
-      const codeB = ownerB?.code?.trim() || extractPortfolioCode(b.observations);
+      const codeA =
+        a.code?.trim() ||
+        extractPortfolioCode(a.observations) ||
+        normalizeOwnerBaseCode(ownerA?.code);
+      const codeB =
+        b.code?.trim() ||
+        extractPortfolioCode(b.observations) ||
+        normalizeOwnerBaseCode(ownerB?.code);
 
       if (sortBy === 'owner_code_asc' || sortBy === 'owner_code_desc') {
         const dir = sortBy === 'owner_code_asc' ? 'asc' : 'desc';
         const cmp = compareCodes(codeA, codeB, dir);
         if (cmp !== 0) return cmp;
-        const propCmp = compareCodes(
-          extractPortfolioCode(a.observations),
-          extractPortfolioCode(b.observations),
-          dir
-        );
-        if (propCmp !== 0) return propCmp;
         return a.address.localeCompare(b.address, 'pt-BR', { sensitivity: 'base' });
       }
       if (sortBy === 'owner_name_asc') {
@@ -331,8 +370,15 @@ export default function PropertiesView({
     const cover = data.mainPhotoUrl || mergedPhotos[0] || '';
 
     const isApartment = data.type === 'Apartamento';
+    const selectedOwner = ownerMap.get(data.ownerId);
+    const ownerProps = properties.filter(p => p.ownerId === data.ownerId);
+    const resolvedCode =
+      data.code?.trim() ||
+      generatePropertyCodeForOwner(selectedOwner?.code, ownerProps, editingProperty?.id);
+
     const propertyData = {
       ...data,
+      code: resolvedCode,
       complement: data.complement?.trim() || '',
       block: isApartment ? data.block?.trim() || '' : '',
       condoName: isApartment ? data.condoName?.trim() || '' : '',
@@ -365,6 +411,7 @@ export default function PropertiesView({
     setExtraPhotoUrl('');
     reset({
       id: property.id,
+      code: property.code || getPropertyDisplayCode(property),
       ownerId: property.ownerId || '',
       type: property.type,
       address: property.address,
@@ -406,6 +453,7 @@ export default function PropertiesView({
       purpose: 'Aluguel',
       isPublic: false,
       type: 'Casa',
+      code: '',
       address: '',
       houseNumber: '',
       complement: '',
@@ -557,7 +605,7 @@ export default function PropertiesView({
             const photoCount =
               (property.photos?.length || 0) || (property.mainPhotoUrl ? 1 : 0);
             const propOwner = ownerMap.get(property.ownerId);
-            const ownerCode = getPropertyOwnerCode(property);
+            const propCode = getPropertyDisplayCode(property);
             return (
               <div
                 key={property.id}
@@ -614,9 +662,12 @@ export default function PropertiesView({
                     <div className="text-[0.7rem] font-bold text-primary uppercase tracking-widest">
                       {property.type}
                     </div>
-                    {ownerCode && (
-                      <span className="px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-[0.65rem] font-mono font-bold">
-                        Cód. {ownerCode}
+                    {propCode && (
+                      <span
+                        title="Código interno do imóvel (não exibido no site público)"
+                        className="px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-[0.65rem] font-mono font-bold"
+                      >
+                        Cód. {propCode}
                       </span>
                     )}
                   </div>
@@ -635,7 +686,10 @@ export default function PropertiesView({
                   {propOwner && (
                     <p className="text-[0.7rem] text-text-soft truncate mb-3 flex items-center gap-1.5">
                       <User size={12} className="text-primary shrink-0" />
-                      <span className="truncate">{propOwner.name}</span>
+                      <span className="truncate">
+                        {propOwner.code ? `[${normalizeOwnerBaseCode(propOwner.code)}] ` : ''}
+                        {propOwner.name}
+                      </span>
                     </p>
                   )}
 
@@ -752,7 +806,7 @@ export default function PropertiesView({
               <tbody className="divide-y divide-border">
                 {filteredProperties.map(property => {
                   const propOwner = ownerMap.get(property.ownerId);
-                  const ownerCode = getPropertyOwnerCode(property);
+                  const propCode = getPropertyDisplayCode(property);
                   return (
                   <tr
                     key={property.id}
@@ -760,11 +814,12 @@ export default function PropertiesView({
                     onClick={() => setViewingProperty(property)}
                   >
                     <td className="px-6 py-4">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-xs font-mono font-bold shrink-0">
-                          {ownerCode || '-'}
+                      <div className="flex flex-col gap-0.5">
+                        <span className="inline-flex w-fit px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-xs font-mono font-bold">
+                          {propCode || '-'}
                         </span>
-                        <span className="text-xs font-semibold text-text truncate max-w-[180px]">
+                        <span className="text-xs font-semibold text-text truncate max-w-[190px]">
+                          {propOwner?.code ? `[${normalizeOwnerBaseCode(propOwner.code)}] ` : ''}
                           {propOwner?.name || '-'}
                         </span>
                       </div>
@@ -1153,7 +1208,7 @@ export default function PropertiesView({
                 </select>
               </div>
 
-              <div className="md:col-span-3 space-y-2">
+              <div className="md:col-span-2 space-y-2">
                 <label className="block text-[0.72rem] font-bold text-text-muted uppercase tracking-wider ml-1">
                   Proprietário *
                 </label>
@@ -1170,7 +1225,7 @@ export default function PropertiesView({
                     .filter(o => !o.isArchived || o.id === editingProperty?.ownerId)
                     .map(owner => (
                       <option key={owner.id} value={owner.id}>
-                        {owner.code ? `[${owner.code}] ` : ''}
+                        {owner.code ? `[${normalizeOwnerBaseCode(owner.code)}] ` : ''}
                         {owner.name} {owner.isArchived ? '(Arquivado)' : ''}
                       </option>
                     ))}
@@ -1180,6 +1235,18 @@ export default function PropertiesView({
                     {errors.ownerId.message}
                   </p>
                 )}
+              </div>
+
+              <div>
+                <FormField
+                  label="Código Interno do Imóvel"
+                  placeholder="Ex: 026.01 (automático)"
+                  error={errors.code?.message}
+                  {...register('code')}
+                />
+                <p className="text-[0.62rem] text-text-muted ml-1 mt-1">
+                  Uso interno — não exibido no site público.
+                </p>
               </div>
 
               <div className="md:col-span-3 flex items-center gap-3 p-4 bg-surface2 border border-border rounded-xl">
@@ -1383,11 +1450,16 @@ export default function PropertiesView({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
               <div className="space-y-4">
                 <div>
-                  <div className="flex items-center gap-2 mb-2">
+                  <div className="flex items-center gap-2 mb-2 flex-wrap">
                     <StatusBadge status={viewingProperty.status} />
                     <div className="text-[0.65rem] font-bold text-primary uppercase tracking-widest">
                       {viewingProperty.type}
                     </div>
+                    {getPropertyDisplayCode(viewingProperty) && (
+                      <span className="px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-xs font-mono font-bold">
+                        Cód. Interno: {getPropertyDisplayCode(viewingProperty)}
+                      </span>
+                    )}
                   </div>
                   <h2 className="text-2xl font-black tracking-tight">
                     {viewingProperty.address}

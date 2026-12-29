@@ -26,6 +26,7 @@ import {
   formatDateBR,
   compareCodes,
   extractPortfolioCode,
+  normalizeOwnerBaseCode,
 } from '@/lib/utils';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -98,9 +99,10 @@ export default function TenantsView({
   const getTenantOwnerInfo = (t: Tenant) => {
     const prop = t.propertyId ? propertyMap.get(t.propertyId) : undefined;
     const owner = prop ? ownerMap.get(prop.ownerId) : undefined;
-    const propCode = extractPortfolioCode(prop?.observations);
-    const ownerCode = owner?.code?.trim() || propCode;
-    return { prop, owner, ownerCode, propCode };
+    const propCode = prop?.code?.trim() || extractPortfolioCode(prop?.observations);
+    const ownerBaseCode = normalizeOwnerBaseCode(owner?.code);
+    const displayCode = propCode || ownerBaseCode;
+    return { prop, owner, ownerCode: displayCode, ownerBaseCode, propCode };
   };
 
   const filteredTenants = useMemo(() => {
@@ -113,7 +115,11 @@ export default function TenantsView({
       const prop = t.propertyId ? propertyMap.get(t.propertyId) : undefined;
       const owner = prop ? ownerMap.get(prop.ownerId) : undefined;
       const ownerCode = (owner?.code || '').toLowerCase();
-      const propCode = extractPortfolioCode(prop?.observations).toLowerCase();
+      const propCode = (
+        prop?.code?.trim() ||
+        extractPortfolioCode(prop?.observations) ||
+        ''
+      ).toLowerCase();
       const ownerName = (owner?.name || '').toLowerCase();
       return (
         t.name.toLowerCase().includes(term) ||
@@ -131,17 +137,19 @@ export default function TenantsView({
       const propB = b.propertyId ? propertyMap.get(b.propertyId) : undefined;
       const ownerA = propA ? ownerMap.get(propA.ownerId) : undefined;
       const ownerB = propB ? ownerMap.get(propB.ownerId) : undefined;
-      const propCodeA = extractPortfolioCode(propA?.observations);
-      const propCodeB = extractPortfolioCode(propB?.observations);
-      const codeA = ownerA?.code?.trim() || propCodeA;
-      const codeB = ownerB?.code?.trim() || propCodeB;
+      const codeA =
+        propA?.code?.trim() ||
+        extractPortfolioCode(propA?.observations) ||
+        normalizeOwnerBaseCode(ownerA?.code);
+      const codeB =
+        propB?.code?.trim() ||
+        extractPortfolioCode(propB?.observations) ||
+        normalizeOwnerBaseCode(ownerB?.code);
 
       if (sortBy === 'owner_code_asc' || sortBy === 'owner_code_desc') {
         const dir = sortBy === 'owner_code_asc' ? 'asc' : 'desc';
         const cmp = compareCodes(codeA, codeB, dir);
         if (cmp !== 0) return cmp;
-        const subCmp = compareCodes(propCodeA, propCodeB, dir);
-        if (subCmp !== 0) return subCmp;
         return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
       }
       const nameCmp = a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
@@ -360,7 +368,7 @@ export default function TenantsView({
                 </tr>
               )}
               {filteredTenants.map(tenant => {
-                const { prop, owner, ownerCode } = getTenantOwnerInfo(tenant);
+                const { prop, owner, ownerCode, ownerBaseCode } = getTenantOwnerInfo(tenant);
                 return (
                   <tr key={tenant.id} className="hover:bg-surface2 transition-colors group/row">
                     <td className="px-6 py-4 border-b border-border group-hover/row:bg-surface2 transition-colors">
@@ -370,9 +378,10 @@ export default function TenantsView({
                         </span>
                         {owner && (
                           <span
-                            className="text-[0.65rem] text-text-muted truncate max-w-[140px]"
+                            className="text-[0.65rem] text-text-muted truncate max-w-[155px]"
                             title={owner.name}
                           >
+                            {ownerBaseCode ? `[${ownerBaseCode}] ` : ''}
                             {owner.name}
                           </span>
                         )}

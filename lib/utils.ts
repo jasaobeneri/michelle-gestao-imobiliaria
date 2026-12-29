@@ -168,3 +168,69 @@ export function formatPropertyExtraDetails(property: {
   if (comp) parts.push(comp);
   return parts.join(' · ');
 }
+
+/**
+ * Normaliza o código base do proprietário para 3 dígitos (ex: "026.01" -> "026", "3" -> "003").
+ */
+export function normalizeOwnerBaseCode(rawCode?: string | null): string {
+  if (!rawCode) return '';
+  const base = rawCode.trim().split('.')[0].trim();
+  if (!base) return '';
+  if (/^\d+$/.test(base)) {
+    return base.padStart(3, '0');
+  }
+  return base;
+}
+
+/**
+ * Sugere o próximo código livre de 3 dígitos para um novo proprietário (ex: "048").
+ */
+export function getNextOwnerCode(owners: { code?: string | null }[]): string {
+  let maxNum = 0;
+  for (const o of owners) {
+    const base = normalizeOwnerBaseCode(o.code);
+    if (/^\d+$/.test(base)) {
+      const n = parseInt(base, 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return String(maxNum + 1).padStart(3, '0');
+}
+
+/**
+ * Gera o próximo código interno do imóvel para o proprietário selecionado (ex: "026.01", "026.02").
+ */
+export function generatePropertyCodeForOwner(
+  ownerCode: string | undefined | null,
+  ownerProperties: { id?: string; code?: string | null }[],
+  excludePropertyId?: string
+): string {
+  const base = normalizeOwnerBaseCode(ownerCode);
+  if (!base) return '';
+
+  const usedSuffixes = new Set<number>();
+  for (const p of ownerProperties) {
+    if (excludePropertyId && p.id === excludePropertyId) continue;
+    const c = (p.code || '').trim();
+    if (c.startsWith(`${base}.`)) {
+      const suffixPart = c.slice(base.length + 1);
+      if (/^\d+$/.test(suffixPart)) {
+        usedSuffixes.add(parseInt(suffixPart, 10));
+      }
+    }
+  }
+
+  let seq = 1;
+  while (usedSuffixes.has(seq)) {
+    seq++;
+  }
+  // Caso os imóveis existentes ainda não tenham código no formato base.NN, considera a quantidade existente + 1
+  if (usedSuffixes.size === 0) {
+    const countOthers = ownerProperties.filter(
+      p => !excludePropertyId || p.id !== excludePropertyId
+    ).length;
+    seq = countOthers + 1;
+  }
+
+  return `${base}.${String(seq).padStart(2, '0')}`;
+}

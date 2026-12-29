@@ -1,5 +1,13 @@
 import { getSupabase } from './supabase';
 import {
+  cleanPropertyObservations,
+  embedPropertyMetaInObservations,
+  hydratePropertyRecord,
+  cleanPaymentObservations,
+  embedBoletoMetaInObservations,
+  hydratePaymentRecord,
+} from './property-meta';
+import {
   Owner,
   Tenant,
   Property,
@@ -80,45 +88,6 @@ const writeLocalList = <T>(key: string, items: T[]) => {
   }
 };
 
-const PROPERTY_META_REGEX = /\n?\[MetaImovel:\s*(\{[^\n]*\})\]\s*$/;
-
-const stripPropertyMetaTag = (observations?: string | null): string => {
-  if (!observations) return '';
-  return observations.replace(PROPERTY_META_REGEX, '').trimEnd();
-};
-
-const embedPropertyMetaTag = (
-  cleanObservations: string,
-  meta: { complement?: string; block?: string; condoName?: string }
-): string => {
-  const payload: Record<string, string> = {};
-  if (meta.complement?.trim()) payload.complement = meta.complement.trim();
-  if (meta.block?.trim()) payload.block = meta.block.trim();
-  if (meta.condoName?.trim()) payload.condoName = meta.condoName.trim();
-  if (Object.keys(payload).length === 0) return cleanObservations;
-  const tag = `[MetaImovel: ${JSON.stringify(payload)}]`;
-  return cleanObservations ? `${cleanObservations}\n${tag}` : tag;
-};
-
-const hydratePropertyMeta = (prop: Property): Property => {
-  const rawObs = prop.observations || '';
-  const match = rawObs.match(PROPERTY_META_REGEX);
-  if (!match) return prop;
-  let parsed: { complement?: string; block?: string; condoName?: string } = {};
-  try {
-    parsed = JSON.parse(match[1]);
-  } catch {
-    parsed = {};
-  }
-  return {
-    ...prop,
-    complement: prop.complement || parsed.complement || '',
-    block: prop.block || parsed.block || '',
-    condoName: prop.condoName || parsed.condoName || '',
-    observations: stripPropertyMetaTag(rawObs),
-  };
-};
-
 export const db = {
   owners: {
     async getAll() {
@@ -196,7 +165,9 @@ export const db = {
         .order('created_at', { ascending: false });
 
       if (!error) {
-        return ((toCamel(data ?? []) as Property[]) || []).map(hydratePropertyMeta);
+        return ((toCamel(data ?? []) as Property[]) || []).map(p =>
+          hydratePropertyRecord(p, true)
+        );
       }
       if (isMissingTableOrColumnError(error)) {
         const retry = await client
@@ -206,7 +177,9 @@ export const db = {
           .eq('status', 'Disponível')
           .order('created_at', { ascending: false });
         if (retry.error) throw retry.error;
-        return ((toCamel(retry.data ?? []) as Property[]) || []).map(hydratePropertyMeta);
+        return ((toCamel(retry.data ?? []) as Property[]) || []).map(p =>
+          hydratePropertyRecord(p, true)
+        );
       }
       throw error;
     },
@@ -225,7 +198,7 @@ export const db = {
         .maybeSingle();
 
       if (!error) {
-        return data ? hydratePropertyMeta(toCamel(data) as Property) : null;
+        return data ? hydratePropertyRecord(toCamel(data) as Property, true) : null;
       }
       if (isMissingTableOrColumnError(error)) {
         const retry = await client
@@ -235,7 +208,7 @@ export const db = {
           .eq('is_public', true)
           .maybeSingle();
         if (retry.error) throw retry.error;
-        return retry.data ? hydratePropertyMeta(toCamel(retry.data) as Property) : null;
+        return retry.data ? hydratePropertyRecord(toCamel(retry.data) as Property, true) : null;
       }
       throw error;
     },
@@ -245,11 +218,13 @@ export const db = {
         .select('*')
         .order('created_at', { ascending: false });
       if (error) throw error;
-      return ((toCamel(data ?? []) as Property[]) || []).map(hydratePropertyMeta);
+      return ((toCamel(data ?? []) as Property[]) || []).map(p =>
+        hydratePropertyRecord(p, false)
+      );
     },
     async create(property: Omit<Property, 'id'>) {
       const client = getClient();
-      const cleanedObs = stripPropertyMetaTag(property.observations);
+      const cleanedObs = cleanPropertyObservations(property.observations);
       const payload = {
         area: 0,
         zip_code: '',
@@ -260,11 +235,12 @@ export const db = {
         .insert(payload)
         .select()
         .maybeSingle();
-      if (!error) return hydratePropertyMeta(toCamel(data) as Property);
+      if (!error) return hydratePropertyRecord(toCamel(data) as Property, false);
 
       if (isMissingTableOrColumnError(error)) {
-        const { complement, block, condo_name, ...legacyPayload } = payload;
-        legacyPayload.observations = embedPropertyMetaTag(cleanedObs, {
+        const { code, complement, block, condo_name, ...legacyPayload } = payload;
+        legacyPayload.observations = embedPropertyMetaInObservations(cleanedObs, {
+          code: property.code,
           complement: property.complement,
           block: property.block,
           condoName: property.condoName,
@@ -275,7 +251,7 @@ export const db = {
           .select()
           .maybeSingle();
         if (retry.error) throw retry.error;
-        return hydratePropertyMeta(toCamel(retry.data) as Property);
+        return hydratePropertyRecord(toCamel(retry.data) as Property, false);
       }
       throw error;
     },
@@ -283,7 +259,7 @@ export const db = {
       const client = getClient();
       const nextPayload =
         property.observations !== undefined
-          ? { ...property, observations: stripPropertyMetaTag(property.observations) }
+          ? { ...property, observations: cleanPropertyObservations(property.observations) }
           : property;
       const snake = toSnake(nextPayload);
       const { data, error } = await client
@@ -292,25 +268,37 @@ export const db = {
         .eq('id', id)
         .select()
         .maybeSingle();
-      if (!error) return hydratePropertyMeta(toCamel(data) as Property);
+      if (!error) return hydratePropertyRecord(toCamel(data) as Property, false);
 
       if (isMissingTableOrColumnError(error)) {
-        const { complement, block, condo_name, ...legacyPayload } = snake;
-        if (
-          property.complement !== undefined ||
-          property.block !== undefined ||
-          property.condoName !== undefined ||
+        const { code, complement, block, condo_name, ...legacyPayload } = snake;
+        const { data: currentRow } = await client
+          .from('properties')
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+        const currentHydrated = currentRow
+          ? hydratePropertyRecord(toCamel(currentRow) as Property, false)
+          : undefined;
+
+        legacyPayload.observations = embedPropertyMetaInObservations(
           property.observations !== undefined
-        ) {
-          legacyPayload.observations = embedPropertyMetaTag(
-            stripPropertyMetaTag(property.observations),
-            {
-              complement: property.complement,
-              block: property.block,
-              condoName: property.condoName,
-            }
-          );
-        }
+            ? property.observations
+            : currentHydrated?.observations || '',
+          {
+            code: property.code !== undefined ? property.code : currentHydrated?.code,
+            complement:
+              property.complement !== undefined
+                ? property.complement
+                : currentHydrated?.complement,
+            block: property.block !== undefined ? property.block : currentHydrated?.block,
+            condoName:
+              property.condoName !== undefined
+                ? property.condoName
+                : currentHydrated?.condoName,
+          }
+        );
+
         const retry = await client
           .from('properties')
           .update(legacyPayload)
@@ -318,7 +306,7 @@ export const db = {
           .select()
           .maybeSingle();
         if (retry.error) throw retry.error;
-        return hydratePropertyMeta(toCamel(retry.data) as Property);
+        return hydratePropertyRecord(toCamel(retry.data) as Property, false);
       }
       throw error;
     },
@@ -367,39 +355,65 @@ export const db = {
         .select('*')
         .order('due_date', { ascending: false });
       if (error) throw error;
-      return toCamel(data ?? []) as Payment[];
+      return ((toCamel(data ?? []) as Payment[]) || []).map(hydratePaymentRecord);
     },
     async create(payment: Omit<Payment, 'id'>) {
       const client = getClient();
-      const snake = toSnake(payment);
+      const cleanedObs = cleanPaymentObservations(payment.observations);
+      const snake = toSnake({ ...payment, observations: cleanedObs });
       const { data, error } = await client.from('payments').insert(snake).select().maybeSingle();
-      if (!error) return toCamel(data) as Payment;
+      if (!error) return hydratePaymentRecord(toCamel(data) as Payment);
 
       if (isMissingTableOrColumnError(error)) {
-        const { maintenance_deductions, maintenance_total, ...legacyPayload } = snake;
+        const {
+          maintenance_deductions,
+          maintenance_total,
+          boleto_details,
+          ...legacyPayload
+        } = snake;
+        legacyPayload.observations = embedBoletoMetaInObservations(
+          cleanedObs,
+          payment.boletoDetails
+        );
         const retry = await client.from('payments').insert(legacyPayload).select().maybeSingle();
         if (retry.error) throw retry.error;
-        return {
+        return hydratePaymentRecord({
           ...(toCamel(retry.data) as Payment),
           maintenanceDeductions: payment.maintenanceDeductions,
           maintenanceTotal: payment.maintenanceTotal,
-        };
+          boletoDetails: payment.boletoDetails,
+        });
       }
       throw error;
     },
     async update(id: string, payment: Partial<Payment>) {
       const client = getClient();
-      const snake = toSnake(payment);
+      const nextPayload =
+        payment.observations !== undefined
+          ? { ...payment, observations: cleanPaymentObservations(payment.observations) }
+          : payment;
+      const snake = toSnake(nextPayload);
       const { data, error } = await client
         .from('payments')
         .update(snake)
         .eq('id', id)
         .select()
         .maybeSingle();
-      if (!error) return toCamel(data) as Payment;
+      if (!error) return hydratePaymentRecord(toCamel(data) as Payment);
 
       if (isMissingTableOrColumnError(error)) {
-        const { maintenance_deductions, maintenance_total, ...legacyPayload } = snake;
+        const {
+          maintenance_deductions,
+          maintenance_total,
+          boleto_details,
+          ...legacyPayload
+        } = snake;
+        if (payment.boletoDetails !== undefined || payment.observations !== undefined) {
+          legacyPayload.observations = embedBoletoMetaInObservations(
+            cleanPaymentObservations(payment.observations),
+            payment.boletoDetails
+          );
+        }
         const retry = await client
           .from('payments')
           .update(legacyPayload)
@@ -407,11 +421,12 @@ export const db = {
           .select()
           .maybeSingle();
         if (retry.error) throw retry.error;
-        return {
+        return hydratePaymentRecord({
           ...(toCamel(retry.data) as Payment),
           maintenanceDeductions: payment.maintenanceDeductions,
           maintenanceTotal: payment.maintenanceTotal,
-        };
+          boletoDetails: payment.boletoDetails,
+        });
       }
       throw error;
     },
@@ -510,23 +525,55 @@ export const db = {
       return toCamel(data ?? []) as Receipt[];
     },
     async create(receipt: Omit<Receipt, 'id'>) {
-      const { data, error } = await getClient()
+      const client = getClient();
+      const snake = toSnake(receipt);
+      const { data, error } = await client
         .from('receipts')
-        .insert(toSnake(receipt))
+        .insert(snake)
         .select()
         .maybeSingle();
-      if (error) throw error;
-      return toCamel(data) as Receipt;
+      if (!error) return toCamel(data) as Receipt;
+
+      if (isMissingTableOrColumnError(error)) {
+        const { owner_name, tenant_name, status, ...legacyPayload } = snake;
+        const retry = await client
+          .from('receipts')
+          .insert(legacyPayload)
+          .select()
+          .maybeSingle();
+        if (retry.error) throw retry.error;
+        return {
+          ...(toCamel(retry.data) as Receipt),
+          status: receipt.status || 'Emitido',
+          ownerName: receipt.ownerName,
+          tenantName: receipt.tenantName,
+        };
+      }
+      throw error;
     },
     async update(id: string, receipt: Partial<Receipt>) {
-      const { data, error } = await getClient()
+      const client = getClient();
+      const snake = toSnake(receipt);
+      const { data, error } = await client
         .from('receipts')
-        .update(toSnake(receipt))
+        .update(snake)
         .eq('id', id)
         .select()
         .maybeSingle();
-      if (error) throw error;
-      return toCamel(data) as Receipt;
+      if (!error) return toCamel(data) as Receipt;
+
+      if (isMissingTableOrColumnError(error)) {
+        const { owner_name, tenant_name, status, ...legacyPayload } = snake;
+        const retry = await client
+          .from('receipts')
+          .update(legacyPayload)
+          .eq('id', id)
+          .select()
+          .maybeSingle();
+        if (retry.error) throw retry.error;
+        return toCamel(retry.data) as Receipt;
+      }
+      throw error;
     },
     async delete(id: string) {
       const { error } = await getClient().from('receipts').delete().eq('id', id);

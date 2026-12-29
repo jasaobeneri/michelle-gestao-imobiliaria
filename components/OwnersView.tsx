@@ -24,6 +24,8 @@ import {
   maskPhone,
   createTempId,
   compareCodes,
+  normalizeOwnerBaseCode,
+  getNextOwnerCode,
 } from '@/lib/utils';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -98,7 +100,7 @@ export default function OwnersView({
   };
 
   const onSubmit = (data: OwnerFormData) => {
-    const code = data.code || createTempId('PROP-').slice(0, 11);
+    const code = normalizeOwnerBaseCode(data.code) || getNextOwnerCode(owners);
 
     const ownerData: Owner = {
       ...data,
@@ -145,6 +147,7 @@ export default function OwnersView({
   const openNewModal = () => {
     setEditingOwner(null);
     reset({
+      code: getNextOwnerCode(owners),
       commission: 10,
       isArchived: false,
       splitContractFee: false,

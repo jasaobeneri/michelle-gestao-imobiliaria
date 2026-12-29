@@ -1,5 +1,6 @@
 import { db } from './supabase-service';
 import { Owner, Property, Tenant, Contract } from './types';
+import { compareCodes, normalizeOwnerBaseCode } from './utils';
 
 export interface PortfolioSeedRow {
   code: string;
@@ -578,7 +579,7 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
     ownerByName.set(norm(o.name), o);
   }
 
-  // Agrupa códigos por proprietário para observação e código principal
+  // Agrupa códigos por proprietário para definir o código base (3 dígitos) e códigos sequenciais dos imóveis
   const codesByOwner = new Map<string, string[]>();
   for (const row of PORTFOLIO_SEED_ROWS) {
     const key = norm(row.ownerName);
@@ -587,7 +588,7 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
     codesByOwner.set(key, list);
   }
 
-  // 1. Cria proprietários faltantes
+  // 1. Cria proprietários faltantes (código base de 3 dígitos, ex: "026")
   const uniqueOwnerNames = Array.from(new Set(PORTFOLIO_SEED_ROWS.map(r => r.ownerName)));
   let createdOwners = 0;
 
@@ -595,17 +596,15 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
     .filter(name => !ownerByName.has(norm(name)))
     .map(name => {
       const codes = codesByOwner.get(norm(name)) || [];
+      const baseCode = normalizeOwnerBaseCode(codes[0]);
       return {
-        code: codes[0] || '',
+        code: baseCode,
         name,
         cpfCnpj: '',
         phone: '',
         email: '',
         commission: 10,
-        observations:
-          codes.length > 1
-            ? `Códigos na carteira: ${codes.join(', ')}`
-            : `Código na carteira: ${codes[0] || ''}`,
+        observations: '',
         isArchived: false,
       } satisfies Omit<Owner, 'id'>;
     });
@@ -620,15 +619,23 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
     }
   }
 
-  // 2. Cria imóveis faltantes
+  // Calcula o código próprio de cada imóvel no formato XXX.01, XXX.02...
+  const ownerSeqCounter = new Map<string, number>();
+  const targetPropCodeByRow = new Map<string, string>();
+  for (const row of PORTFOLIO_SEED_ROWS) {
+    const owner = ownerByName.get(norm(row.ownerName));
+    const baseCode = normalizeOwnerBaseCode(owner?.code || row.code);
+    const seq = (ownerSeqCounter.get(norm(row.ownerName)) || 0) + 1;
+    ownerSeqCounter.set(norm(row.ownerName), seq);
+    targetPropCodeByRow.set(row.code, `${baseCode}.${String(seq).padStart(2, '0')}`);
+  }
+
+  // 2. Cria imóveis faltantes (com campo code próprio interno e observations limpas)
   const propByCode = new Map<string, Property>();
   const propByAddr = new Map<string, Property>();
   for (const p of existingProperties) {
     propByAddr.set(norm(p.address), p);
-    const match = p.observations?.match(/\[Código\s+([0-9.]+)\]/i);
-    if (match?.[1]) {
-      propByCode.set(match[1], p);
-    }
+    if (p.code) propByCode.set(p.code, p);
   }
 
   let createdProperties = 0;
@@ -636,7 +643,11 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
   const rowToProperty = new Map<string, Property>();
 
   const propTasks = PORTFOLIO_SEED_ROWS.map(async row => {
-    const existing = propByCode.get(row.code) || propByAddr.get(norm(row.address));
+    const assignedCode = targetPropCodeByRow.get(row.code) || row.code;
+    const existing =
+      propByCode.get(assignedCode) ||
+      propByCode.get(row.code) ||
+      propByAddr.get(norm(row.address));
     if (existing) {
       rowToProperty.set(row.code, existing);
       skippedProperties++;
@@ -646,8 +657,8 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
     const owner = ownerByName.get(norm(row.ownerName));
     if (!owner) return;
 
-    const obs = `[Código ${row.code}]` + (row.note ? ` ${row.note}` : '');
     const created = await db.properties.create({
+      code: assignedCode,
       ownerId: owner.id,
       type: row.type,
       address: row.address,
@@ -664,7 +675,7 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
       iptuValue: 0,
       condoValue: 0,
       status: row.tenantName ? 'Alugado' : 'Disponível',
-      observations: obs,
+      observations: row.note || '',
       isPublic: false,
       purpose: 'Aluguel',
       photos: [],
@@ -701,8 +712,7 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
       return;
     }
 
-    const obs =
-      `Código do imóvel na carteira: ${row.code}` + (row.note ? ` | ${row.note}` : '');
+    const obs = row.note || '';
     const created = await db.tenants.create({
       name: row.tenantName,
       cpf: '',
@@ -737,7 +747,6 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
     const key = `${prop.id}::${tenant.id}`;
     if (existingContractKeys.has(key)) return;
 
-    const obs = `[Código ${row.code}]` + (row.note ? ` ${row.note}` : '');
     const created = await db.contracts.create({
       propertyId: prop.id,
       tenantId: tenant.id,
@@ -748,7 +757,7 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
       adjustmentIndex: 'IGP-M',
       guaranteeType: 'Caução',
       status: 'Ativo',
-      observations: obs,
+      observations: row.note || '',
     } satisfies Omit<Contract, 'id'>);
 
     if (created?.id) {
@@ -765,4 +774,129 @@ export async function importPortfolioToSupabase(): Promise<PortfolioImportSummar
     createdContracts,
     skippedProperties,
   };
+}
+
+/**
+ * Padroniza automaticamente no Supabase os códigos existentes:
+ * - Proprietário: código base de 3 dígitos (ex: "026.01" -> "026")
+ * - Imóveis: código sequencial próprio vinculado ao proprietário (ex: "026.01", "026.02"...)
+ * - Limpa observações antigas de carteira ("Código na carteira: ...") sem perder dados editados.
+ */
+export async function normalizeExistingCodesInDb(
+  owners: Owner[],
+  properties: Property[]
+): Promise<{ owners: Owner[]; properties: Property[]; didChange: boolean }> {
+  if (owners.length === 0 && properties.length === 0) {
+    return { owners, properties, didChange: false };
+  }
+
+  let didChange = false;
+  const usedBaseCodes = new Set<string>();
+  const sortedOwners = [...owners].sort((a, b) => compareCodes(a.code, b.code, 'asc'));
+
+  // Reserva códigos base já limpos
+  for (const o of sortedOwners) {
+    const base = normalizeOwnerBaseCode(o.code);
+    if (base && !usedBaseCodes.has(base)) {
+      usedBaseCodes.add(base);
+    }
+  }
+
+  let nextNumeric = 1;
+  const allocFreeBase = () => {
+    while (usedBaseCodes.has(String(nextNumeric).padStart(3, '0'))) {
+      nextNumeric++;
+    }
+    const allocated = String(nextNumeric).padStart(3, '0');
+    usedBaseCodes.add(allocated);
+    return allocated;
+  };
+
+  const assignedOwnerBase = new Map<string, string>();
+  const assignedUsed = new Set<string>();
+  for (const o of sortedOwners) {
+    let base = normalizeOwnerBaseCode(o.code);
+    if (!base || assignedUsed.has(base)) {
+      base = allocFreeBase();
+    } else {
+      assignedUsed.add(base);
+    }
+    assignedOwnerBase.set(o.id, base);
+  }
+
+  const nextOwners = await Promise.all(
+    owners.map(async o => {
+      const targetCode = assignedOwnerBase.get(o.id) || o.code || '';
+      const cleanedOwnerObs = (o.observations || '')
+        .replace(/^Códigos? na carteira:\s*[0-9.,\s]+$/i, '')
+        .trim();
+
+      if (o.code !== targetCode || (o.observations || '') !== cleanedOwnerObs) {
+        try {
+          const updated = await db.owners.update(o.id, {
+            code: targetCode,
+            observations: cleanedOwnerObs,
+          });
+          if (updated) {
+            didChange = true;
+            return updated;
+          }
+        } catch {
+          // mantém local caso haja falha pontual de rede
+        }
+      }
+      return o;
+    })
+  );
+
+  const ownerMap = new Map(nextOwners.map(o => [o.id, o]));
+  const propsByOwner = new Map<string, Property[]>();
+  for (const p of properties) {
+    const key = p.ownerId || '__no_owner__';
+    const list = propsByOwner.get(key) || [];
+    list.push(p);
+    propsByOwner.set(key, list);
+  }
+
+  const targetPropCodeById = new Map<string, string>();
+  for (const [ownerId, ownerProps] of propsByOwner.entries()) {
+    const owner = ownerMap.get(ownerId);
+    const baseCode = normalizeOwnerBaseCode(owner?.code);
+    if (!baseCode) continue;
+
+    const ordered = [...ownerProps].sort((a, b) => {
+      const cmp = compareCodes(a.code, b.code, 'asc');
+      if (cmp !== 0) return cmp;
+      return a.address.localeCompare(b.address, 'pt-BR', { sensitivity: 'base' });
+    });
+
+    ordered.forEach((prop, idx) => {
+      targetPropCodeById.set(prop.id, `${baseCode}.${String(idx + 1).padStart(2, '0')}`);
+    });
+  }
+
+  const ownersDidChange = didChange;
+
+  const nextProperties = await Promise.all(
+    properties.map(async p => {
+      const targetCode = targetPropCodeById.get(p.id);
+      if ((targetCode && p.code !== targetCode) || ownersDidChange) {
+        try {
+          const updated = await db.properties.update(p.id, {
+            code: targetCode || p.code,
+            observations: p.observations || '',
+          });
+          if (updated) {
+            didChange = true;
+            return updated;
+          }
+        } catch {
+          return { ...p, code: targetCode || p.code };
+        }
+      }
+      return p;
+    })
+  );
+
+  return { owners: nextOwners, properties: nextProperties, didChange };
 }

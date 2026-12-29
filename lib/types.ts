@@ -69,6 +69,7 @@ export type Tenant = {
 
 export type Property = {
   id: string;
+  code?: string;
   ownerId: string;
   type: 'Casa' | 'Apartamento' | 'Kitnet' | 'JK' | 'Terreno' | 'Comercial';
   address: string;
@@ -120,6 +121,26 @@ export type MaintenanceDeduction = {
   value: number;
 };
 
+export type BoletoDetails = {
+  generatedAt: string;
+  targetType: 'Inquilino' | 'Proprietário';
+  dueDate: string;
+  baseValue: number;
+  condominio?: number;
+  iptu?: number;
+  iptuInstallment?: string;
+  agua?: number;
+  luz?: number;
+  internet?: number;
+  outros?: number;
+  multa?: number;
+  lateMonths?: number;
+  applyPenalty?: boolean;
+  barcodeOrPix?: string;
+  notes?: string;
+  totalValue: number;
+};
+
 export type Payment = {
   id: string;
   contractId: string;
@@ -136,6 +157,7 @@ export type Payment = {
   ownerPaymentStatus?: 'Pendente' | 'Pago';
   maintenanceDeductions?: MaintenanceDeduction[];
   maintenanceTotal?: number;
+  boletoDetails?: BoletoDetails;
 };
 
 export type Receipt = {

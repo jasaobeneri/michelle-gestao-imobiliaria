@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import PropertyPublicPageClient from '@/components/PropertyPublicPageClient';
 import { AppSettings, Property } from '@/lib/types';
+import { hydratePropertyRecord } from '@/lib/property-meta';
 
 const DEFAULT_SETTINGS: AppSettings = {
   name: 'Michelle Machado',
@@ -26,7 +27,7 @@ async function fetchPublicPropertyServer(id: string): Promise<Property | null> {
           apikey: key,
           Authorization: `Bearer ${key}`,
         },
-        next: { revalidate: 30 },
+        cache: 'no-store',
       }
     );
     if (!res.ok) return null;
@@ -34,35 +35,41 @@ async function fetchPublicPropertyServer(id: string): Promise<Property | null> {
     const raw = rows?.[0];
     if (!raw) return null;
 
-    return {
-      id: raw.id,
-      ownerId: raw.owner_id,
-      type: raw.type,
-      address: raw.address,
-      houseNumber: raw.house_number,
-      neighborhood: raw.neighborhood,
-      city: raw.city,
-      state: raw.state,
-      zipCode: raw.zip_code,
-      area: Number(raw.area || 0),
-      bedrooms: Number(raw.bedrooms || 0),
-      bathrooms: Number(raw.bathrooms || 0),
-      parkingSpots: Number(raw.parking_spots || 0),
-      rentValue: Number(raw.rent_value || 0),
-      adjustedRentValue: raw.adjusted_rent_value ? Number(raw.adjusted_rent_value) : undefined,
-      lastAdjustmentDate: raw.last_adjustment_date,
-      iptuValue: Number(raw.iptu_value || 0),
-      condoValue: Number(raw.condo_value || 0),
-      status: raw.status,
-      observations: raw.observations,
-      externalLink: raw.external_link,
-      videoLink: raw.video_link,
-      isPublic: Boolean(raw.is_public),
-      purpose: raw.purpose,
-      saleValue: raw.sale_value ? Number(raw.sale_value) : undefined,
-      photos: Array.isArray(raw.photos) ? raw.photos : [],
-      mainPhotoUrl: raw.main_photo_url,
-    };
+    return hydratePropertyRecord(
+      {
+        id: raw.id,
+        ownerId: '',
+        type: raw.type,
+        address: raw.address,
+        houseNumber: raw.house_number,
+        complement: raw.complement,
+        block: raw.block,
+        condoName: raw.condo_name,
+        neighborhood: raw.neighborhood,
+        city: raw.city,
+        state: raw.state,
+        zipCode: raw.zip_code,
+        area: Number(raw.area || 0),
+        bedrooms: Number(raw.bedrooms || 0),
+        bathrooms: Number(raw.bathrooms || 0),
+        parkingSpots: Number(raw.parking_spots || 0),
+        rentValue: Number(raw.rent_value || 0),
+        adjustedRentValue: raw.adjusted_rent_value ? Number(raw.adjusted_rent_value) : undefined,
+        lastAdjustmentDate: raw.last_adjustment_date,
+        iptuValue: Number(raw.iptu_value || 0),
+        condoValue: Number(raw.condo_value || 0),
+        status: raw.status,
+        observations: raw.observations,
+        externalLink: raw.external_link,
+        videoLink: raw.video_link,
+        isPublic: Boolean(raw.is_public),
+        purpose: raw.purpose,
+        saleValue: raw.sale_value ? Number(raw.sale_value) : undefined,
+        photos: Array.isArray(raw.photos) ? raw.photos : [],
+        mainPhotoUrl: raw.main_photo_url,
+      },
+      true
+    );
   } catch {
     return null;
   }

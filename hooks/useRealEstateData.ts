@@ -13,8 +13,12 @@ import {
   Inspection,
 } from '@/lib/types';
 import { db } from '@/lib/supabase-service';
-import { importPortfolioToSupabase } from '@/lib/portfolio-seed';
+import {
+  importPortfolioToSupabase,
+  normalizeExistingCodesInDb,
+} from '@/lib/portfolio-seed';
 import { getSupabase } from '@/lib/supabase';
+import { normalizeOwnerBaseCode } from '@/lib/utils';
 import { useToast } from '@/components/ui/Toast';
 
 function detectRecoveryInUrl(): boolean {
@@ -88,9 +92,24 @@ export function useRealEstateData() {
         db.leads.getAll(),
         db.inspections.getAll(),
       ]);
-      if (o.status === 'fulfilled') setOwners(o.value);
+      let loadedOwners = o.status === 'fulfilled' ? o.value : [];
+      let loadedProperties = p.status === 'fulfilled' ? p.value : [];
+
+      if (loadedOwners.length > 0 || loadedProperties.length > 0) {
+        try {
+          const normalized = await normalizeExistingCodesInDb(loadedOwners, loadedProperties);
+          if (normalized.didChange) {
+            loadedOwners = normalized.owners;
+            loadedProperties = normalized.properties;
+          }
+        } catch (normErr) {
+          console.warn('Aviso ao padronizar códigos da carteira:', normErr);
+        }
+      }
+
+      if (o.status === 'fulfilled') setOwners(loadedOwners);
       if (t.status === 'fulfilled') setTenants(t.value);
-      if (p.status === 'fulfilled') setProperties(p.value);
+      if (p.status === 'fulfilled') setProperties(loadedProperties);
       if (c.status === 'fulfilled') setContracts(c.value);
       if (pay.status === 'fulfilled') setPayments(pay.value);
       if (u.status === 'fulfilled') {
@@ -312,9 +331,28 @@ export function useRealEstateData() {
   const handleUpdateOwner = async (owner: Owner) => {
     try {
       const { id, createdAt, ...rest } = owner as any;
-      const updated = await db.owners.update(id, rest);
+      const oldOwner = owners.find(item => item.id === id);
+      const cleanBaseCode = normalizeOwnerBaseCode(rest.code);
+      const updated = await db.owners.update(id, { ...rest, code: cleanBaseCode });
       if (updated) {
         setOwners(p => p.map(o => (o.id === updated.id ? updated : o)));
+
+        // Se o código base do proprietário mudou, atualiza os códigos dos imóveis vinculados (XXX.01, XXX.02...)
+        if (cleanBaseCode && oldOwner?.code !== cleanBaseCode) {
+          const ownerProps = properties.filter(p => p.ownerId === id);
+          if (ownerProps.length > 0) {
+            const updatedProps = await Promise.all(
+              ownerProps.map((prop, idx) =>
+                db.properties.update(prop.id, {
+                  code: `${cleanBaseCode}.${String(idx + 1).padStart(2, '0')}`,
+                })
+              )
+            );
+            const mapById = new Map(updatedProps.filter(Boolean).map(p => [p.id, p]));
+            setProperties(prev => prev.map(p => mapById.get(p.id) || p));
+          }
+        }
+
         toast.success('Proprietário atualizado com sucesso!');
       }
     } catch (error: any) {
@@ -661,17 +699,57 @@ export function useRealEstateData() {
     }
   };
 
+  // Garante um contrato válido para o inquilino antes de salvar pagamentos/boletos (evita erro de FK)
+  const handleEnsureContractForTenant = async (tenant: Tenant): Promise<string | null> => {
+    const existing = contracts.find(
+      c =>
+        c.tenantId === tenant.id &&
+        (!tenant.propertyId || c.propertyId === tenant.propertyId)
+    );
+    if (existing) return existing.id;
+    if (!tenant.propertyId) return null;
+
+    const property = properties.find(p => p.id === tenant.propertyId);
+    if (!property) return null;
+
+    try {
+      const baseStart = tenant.startDate || format(new Date(), 'yyyy-MM-dd');
+      const created = await db.contracts.create({
+        propertyId: property.id,
+        tenantId: tenant.id,
+        startDate: baseStart,
+        endDate: tenant.endDate || format(addMonths(parseISO(baseStart), 30), 'yyyy-MM-dd'),
+        monthlyValue: property.adjustedRentValue || property.rentValue,
+        dueDay: 10,
+        adjustmentIndex: 'IGP-M',
+        guaranteeType: tenant.guaranteeType || 'Caução',
+        status: 'Ativo',
+      });
+      if (created?.id) {
+        setContracts(prev => [created, ...prev]);
+        return created.id;
+      }
+      return null;
+    } catch (err) {
+      console.warn('Erro ao garantir contrato para pagamento:', err);
+      return null;
+    }
+  };
+
   // --- Receipts ---
-  const handleAddReceipt = async (receipt: Receipt) => {
+  const handleAddReceipt = async (receipt: Receipt): Promise<Receipt | null> => {
     try {
       const { id, ...rest } = receipt;
       const newReceipt = await db.receipts.create(rest);
       if (newReceipt) {
         setReceipts(p => [newReceipt, ...p]);
+        return newReceipt;
       }
+      return null;
     } catch (error: any) {
       console.warn('Error adding receipt:', error.message || error);
       toast.error('Erro ao adicionar recibo: ' + (error.message || 'Erro desconhecido'));
+      return null;
     }
   };
 
@@ -912,6 +990,7 @@ export function useRealEstateData() {
     handleEndContract,
 
     handlePaymentUpdate,
+    handleEnsureContractForTenant,
     handleAddReceipt,
     handleUpdateReceipt,
     handleDeleteReceipt,

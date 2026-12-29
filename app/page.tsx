@@ -229,6 +229,7 @@ export default function MichelleApp() {
     handleDeleteContract,
     handleEndContract,
     handlePaymentUpdate,
+    handleEnsureContractForTenant,
     handleAddReceipt,
     handleUpdateReceipt,
     handleDeleteReceipt,
@@ -1413,6 +1414,7 @@ export default function MichelleApp() {
                   receipts={receipts}
                   settings={settings}
                   onPaymentUpdate={handlePaymentUpdate}
+                  onEnsureContract={handleEnsureContractForTenant}
                   onAddReceipt={handleAddReceipt}
                   onDeleteReceipt={handleDeleteReceipt}
                 />
@@ -1427,6 +1429,7 @@ export default function MichelleApp() {
                   onAdd={handleAddReceipt}
                   onUpdate={handleUpdateReceipt}
                   onDelete={handleDeleteReceipt}
+                  onNavigateToFinancial={() => setActiveView('financial')}
                 />
               )}
               {activeView === 'reports' && !isBroker && (

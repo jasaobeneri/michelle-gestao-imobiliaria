@@ -19,6 +19,7 @@ const dateOptional = z.any().transform(v => {
 
 export const propertySchema = z.object({
   id: z.string().optional(),
+  code: z.string().optional(),
   ownerId: z.string().min(1, 'Selecione um proprietário'),
   type: z.string().min(1, 'O tipo do imóvel é obrigatório'),
   address: z.string().min(3, 'O endereço é obrigatório'),
@@ -52,6 +53,7 @@ export const propertySchema = z.object({
 
 export type PropertyFormValues = {
   id?: string;
+  code?: string;
   ownerId: string;
   type: string;
   address: string;

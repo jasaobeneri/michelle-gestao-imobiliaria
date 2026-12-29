@@ -150,8 +150,10 @@ export const FormField = React.forwardRef<
     required,
     error,
     className,
+    step,
     ...rest
   } = props;
+  const resolvedStep = step !== undefined ? step : type === 'number' ? 'any' : undefined;
   return (
     <div className="space-y-2">
       <label className="block text-[0.72rem] font-bold text-text-muted uppercase tracking-wider ml-1">
@@ -160,6 +162,7 @@ export const FormField = React.forwardRef<
       <input
         ref={ref}
         type={type}
+        step={resolvedStep}
         name={name}
         value={value}
         onChange={onChange}
