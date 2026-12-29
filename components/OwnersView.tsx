@@ -11,10 +11,20 @@ import {
   Edit2,
   Trash2,
   UserCircle,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { Owner } from '@/lib/types';
 import { Modal, FormField } from './ui/Shared';
-import { formatCpfCnpj, maskCpfCnpj, formatPhone, maskPhone, createTempId } from '@/lib/utils';
+import {
+  formatCpfCnpj,
+  maskCpfCnpj,
+  formatPhone,
+  maskPhone,
+  createTempId,
+  compareCodes,
+} from '@/lib/utils';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ownerSchema, OwnerFormData } from '@/lib/validations/owner';
@@ -33,6 +43,9 @@ export default function OwnersView({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingOwner, setEditingOwner] = useState<Owner | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [sortBy, setSortBy] = useState<'code_asc' | 'code_desc' | 'name_asc' | 'name_desc'>(
+    'code_asc'
+  );
   const [showArchived, setShowArchived] = useState(false);
   const [viewingOwner, setViewingOwner] = useState<Owner | null>(null);
   const [showConfirmDelete, setShowConfirmDelete] = useState<string | null>(null);
@@ -54,7 +67,7 @@ export default function OwnersView({
   const filteredOwners = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     const digits = searchTerm.replace(/\D/g, '');
-    return owners.filter(o => {
+    const list = owners.filter(o => {
       const matchesArchive = showArchived ? Boolean(o.isArchived) : !o.isArchived;
       if (!matchesArchive) return false;
       if (!term) return true;
@@ -64,7 +77,25 @@ export default function OwnersView({
         (o.cpfCnpj && (o.cpfCnpj.includes(term) || (digits && o.cpfCnpj.replace(/\D/g, '').includes(digits))))
       );
     });
-  }, [owners, searchTerm, showArchived]);
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'code_asc' || sortBy === 'code_desc') {
+        const dir = sortBy === 'code_asc' ? 'asc' : 'desc';
+        const cmp = compareCodes(a.code, b.code, dir);
+        if (cmp !== 0) return cmp;
+        return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+      }
+      const nameCmp = a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+      return sortBy === 'name_asc' ? nameCmp : -nameCmp;
+    });
+  }, [owners, searchTerm, showArchived, sortBy]);
+
+  const toggleColumnSort = (col: 'code' | 'name') => {
+    setSortBy(prev => {
+      if (col === 'code') return prev === 'code_asc' ? 'code_desc' : 'code_asc';
+      return prev === 'name_asc' ? 'name_desc' : 'name_asc';
+    });
+  };
 
   const onSubmit = (data: OwnerFormData) => {
     const code = data.code || createTempId('PROP-').slice(0, 11);
@@ -146,8 +177,8 @@ export default function OwnersView({
         </button>
       </div>
 
-      <div className="flex gap-3 items-center">
-        <div className="flex-1 flex items-center gap-2 bg-surface border border-border rounded-xl px-4 py-2.5">
+      <div className="flex flex-col sm:flex-row gap-3 items-center">
+        <div className="flex-1 flex items-center gap-2 bg-surface border border-border rounded-xl px-4 py-2.5 w-full">
           <Search size={18} className="text-text-muted" />
           <input
             type="text"
@@ -157,10 +188,21 @@ export default function OwnersView({
             onChange={e => setSearchTerm(e.target.value)}
           />
         </div>
+        <select
+          value={sortBy}
+          onChange={e => setSortBy(e.target.value as any)}
+          aria-label="Ordenar proprietários"
+          className="bg-surface border border-border rounded-xl px-4 py-2.5 text-xs font-bold outline-none cursor-pointer w-full sm:w-auto text-text focus:border-primary"
+        >
+          <option value="code_asc">Ordenar: Código (001 → 999)</option>
+          <option value="code_desc">Ordenar: Código (999 → 001)</option>
+          <option value="name_asc">Ordenar: Nome (A → Z)</option>
+          <option value="name_desc">Ordenar: Nome (Z → A)</option>
+        </select>
         <button
           type="button"
           onClick={() => setShowArchived(!showArchived)}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+          className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all border w-full sm:w-auto ${
             showArchived
               ? 'bg-primary/10 border-primary text-primary'
               : 'bg-surface border-border text-text-muted hover:border-primary'
@@ -176,10 +218,36 @@ export default function OwnersView({
             <thead>
               <tr className="bg-surface2">
                 <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted border-b border-border">
-                  Cód.
+                  <button
+                    type="button"
+                    onClick={() => toggleColumnSort('code')}
+                    className="inline-flex items-center gap-1 hover:text-primary transition-colors uppercase"
+                  >
+                    Cód.
+                    {sortBy === 'code_asc' ? (
+                      <ArrowUp size={13} className="text-primary" />
+                    ) : sortBy === 'code_desc' ? (
+                      <ArrowDown size={13} className="text-primary" />
+                    ) : (
+                      <ArrowUpDown size={13} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
                 <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted border-b border-border">
-                  Nome
+                  <button
+                    type="button"
+                    onClick={() => toggleColumnSort('name')}
+                    className="inline-flex items-center gap-1 hover:text-primary transition-colors uppercase"
+                  >
+                    Nome
+                    {sortBy === 'name_asc' ? (
+                      <ArrowUp size={13} className="text-primary" />
+                    ) : sortBy === 'name_desc' ? (
+                      <ArrowDown size={13} className="text-primary" />
+                    ) : (
+                      <ArrowUpDown size={13} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
                 <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted border-b border-border">
                   CPF/CNPJ

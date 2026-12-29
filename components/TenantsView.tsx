@@ -10,12 +10,23 @@ import {
   Trash2,
   XCircle,
   ExternalLink,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { addMonths, format, parseISO } from 'date-fns';
 import { Tenant, Property, Owner } from '@/lib/types';
 import { Modal, FormField } from './ui/Shared';
 import { calculateFinancials } from '@/lib/financialUtils';
-import { formatCpfCnpj, maskCpfCnpj, formatPhone, maskPhone, formatDateBR } from '@/lib/utils';
+import {
+  formatCpfCnpj,
+  maskCpfCnpj,
+  formatPhone,
+  maskPhone,
+  formatDateBR,
+  compareCodes,
+  extractPortfolioCode,
+} from '@/lib/utils';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { tenantSchema, TenantFormData } from '@/lib/validations/tenant';
@@ -39,6 +50,9 @@ export default function TenantsView({
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Todos' | 'Ativo' | 'Inativo'>('Todos');
+  const [sortBy, setSortBy] = useState<
+    'owner_code_asc' | 'owner_code_desc' | 'name_asc' | 'name_desc'
+  >('owner_code_asc');
   const [showFinancials, setShowFinancials] = useState(false);
   const [showConfirmDelete, setShowConfirmDelete] = useState<string | null>(null);
   const [viewingTenant, setViewingTenant] = useState<Tenant | null>(null);
@@ -79,23 +93,61 @@ export default function TenantsView({
   }, [formStartDate, formEndDate, setValue]);
 
   const propertyMap = useMemo(() => new Map(properties.map(p => [p.id, p])), [properties]);
+  const ownerMap = useMemo(() => new Map(owners.map(o => [o.id, o])), [owners]);
+
+  const getTenantOwnerInfo = (t: Tenant) => {
+    const prop = t.propertyId ? propertyMap.get(t.propertyId) : undefined;
+    const owner = prop ? ownerMap.get(prop.ownerId) : undefined;
+    const propCode = extractPortfolioCode(prop?.observations);
+    const ownerCode = owner?.code?.trim() || propCode;
+    return { prop, owner, ownerCode, propCode };
+  };
 
   const filteredTenants = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     const digits = searchTerm.replace(/\D/g, '');
-    return tenants.filter(t => {
+    const list = tenants.filter(t => {
       const matchesStatus = statusFilter === 'Todos' || t.status === statusFilter;
       if (!matchesStatus) return false;
       if (!term) return true;
       const prop = t.propertyId ? propertyMap.get(t.propertyId) : undefined;
+      const owner = prop ? ownerMap.get(prop.ownerId) : undefined;
+      const ownerCode = (owner?.code || '').toLowerCase();
+      const propCode = extractPortfolioCode(prop?.observations).toLowerCase();
+      const ownerName = (owner?.name || '').toLowerCase();
       return (
         t.name.toLowerCase().includes(term) ||
         t.cpf.includes(term) ||
         (digits && t.cpf.replace(/\D/g, '').includes(digits)) ||
-        (prop && prop.address.toLowerCase().includes(term))
+        (prop && prop.address.toLowerCase().includes(term)) ||
+        ownerCode.includes(term) ||
+        propCode.includes(term) ||
+        ownerName.includes(term)
       );
     });
-  }, [tenants, searchTerm, statusFilter, propertyMap]);
+
+    return [...list].sort((a, b) => {
+      const propA = a.propertyId ? propertyMap.get(a.propertyId) : undefined;
+      const propB = b.propertyId ? propertyMap.get(b.propertyId) : undefined;
+      const ownerA = propA ? ownerMap.get(propA.ownerId) : undefined;
+      const ownerB = propB ? ownerMap.get(propB.ownerId) : undefined;
+      const propCodeA = extractPortfolioCode(propA?.observations);
+      const propCodeB = extractPortfolioCode(propB?.observations);
+      const codeA = ownerA?.code?.trim() || propCodeA;
+      const codeB = ownerB?.code?.trim() || propCodeB;
+
+      if (sortBy === 'owner_code_asc' || sortBy === 'owner_code_desc') {
+        const dir = sortBy === 'owner_code_asc' ? 'asc' : 'desc';
+        const cmp = compareCodes(codeA, codeB, dir);
+        if (cmp !== 0) return cmp;
+        const subCmp = compareCodes(propCodeA, propCodeB, dir);
+        if (subCmp !== 0) return subCmp;
+        return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+      }
+      const nameCmp = a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+      return sortBy === 'name_asc' ? nameCmp : -nameCmp;
+    });
+  }, [tenants, searchTerm, statusFilter, sortBy, propertyMap, ownerMap]);
 
   const closeModal = () => {
     setIsModalOpen(false);
@@ -180,18 +232,29 @@ export default function TenantsView({
         </button>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-3 items-center">
+      <div className="flex flex-col lg:flex-row gap-3 items-center">
         <div className="flex-1 flex items-center gap-2 bg-surface border border-border rounded-xl px-4 py-2.5 w-full">
           <Search size={18} className="text-text-muted" />
           <input
             type="text"
-            placeholder="Buscar por nome, CPF ou imóvel..."
+            placeholder="Buscar por inquilino, código/nome do proprietário, CPF ou imóvel..."
             className="bg-transparent border-none text-sm w-full outline-none"
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
           />
         </div>
-        <div className="flex bg-surface2 border border-border rounded-xl p-1 w-full sm:w-auto justify-center">
+        <select
+          value={sortBy}
+          onChange={e => setSortBy(e.target.value as any)}
+          aria-label="Ordenar inquilinos"
+          className="bg-surface border border-border rounded-xl px-4 py-2.5 text-xs font-bold outline-none cursor-pointer w-full lg:w-auto text-text focus:border-primary"
+        >
+          <option value="owner_code_asc">Ordenar: Cód. Proprietário (001 → 999)</option>
+          <option value="owner_code_desc">Ordenar: Cód. Proprietário (999 → 001)</option>
+          <option value="name_asc">Ordenar: Nome do Inquilino (A → Z)</option>
+          <option value="name_desc">Ordenar: Nome do Inquilino (Z → A)</option>
+        </select>
+        <div className="flex bg-surface2 border border-border rounded-xl p-1 w-full lg:w-auto justify-center">
           {(['Todos', 'Ativo', 'Inativo'] as const).map(status => (
             <button
               key={status}
@@ -211,11 +274,46 @@ export default function TenantsView({
 
       <div className="bg-surface border border-border rounded-xl overflow-hidden">
         <div className="overflow-x-auto custom-scrollbar">
-          <table className="w-full text-left border-separate border-spacing-0 min-w-[1000px]">
+          <table className="w-full text-left border-separate border-spacing-0 min-w-[1080px]">
             <thead>
               <tr className="bg-surface2 border-b border-border">
                 <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted border-b border-border">
-                  Nome
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSortBy(prev =>
+                        prev === 'owner_code_asc' ? 'owner_code_desc' : 'owner_code_asc'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 hover:text-primary transition-colors uppercase"
+                  >
+                    Cód. Prop.
+                    {sortBy === 'owner_code_asc' ? (
+                      <ArrowUp size={13} className="text-primary" />
+                    ) : sortBy === 'owner_code_desc' ? (
+                      <ArrowDown size={13} className="text-primary" />
+                    ) : (
+                      <ArrowUpDown size={13} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted border-b border-border">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSortBy(prev => (prev === 'name_asc' ? 'name_desc' : 'name_asc'))
+                    }
+                    className="inline-flex items-center gap-1 hover:text-primary transition-colors uppercase"
+                  >
+                    Nome do Inquilino
+                    {sortBy === 'name_asc' ? (
+                      <ArrowUp size={13} className="text-primary" />
+                    ) : sortBy === 'name_desc' ? (
+                      <ArrowDown size={13} className="text-primary" />
+                    ) : (
+                      <ArrowUpDown size={13} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
                 <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted border-b border-border">
                   CPF/CNPJ
@@ -240,7 +338,7 @@ export default function TenantsView({
             <tbody className="divide-y divide-border">
               {filteredTenants.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center">
+                  <td colSpan={8} className="px-6 py-12 text-center">
                     <div className="flex flex-col items-center gap-2 text-text-muted">
                       <Users size={32} className="opacity-30" />
                       <p className="text-sm font-semibold">
@@ -262,9 +360,24 @@ export default function TenantsView({
                 </tr>
               )}
               {filteredTenants.map(tenant => {
-                const prop = tenant.propertyId ? propertyMap.get(tenant.propertyId) : undefined;
+                const { prop, owner, ownerCode } = getTenantOwnerInfo(tenant);
                 return (
                   <tr key={tenant.id} className="hover:bg-surface2 transition-colors group/row">
+                    <td className="px-6 py-4 border-b border-border group-hover/row:bg-surface2 transition-colors">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="inline-flex w-fit px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-xs font-mono font-bold">
+                          {ownerCode || '-'}
+                        </span>
+                        {owner && (
+                          <span
+                            className="text-[0.65rem] text-text-muted truncate max-w-[140px]"
+                            title={owner.name}
+                          >
+                            {owner.name}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-6 py-4 border-b border-border group-hover/row:bg-surface2 transition-colors">
                       <div className="text-sm font-semibold">{tenant.name}</div>
                       <div className="text-[0.7rem] text-text-muted">{tenant.email}</div>

@@ -22,6 +22,9 @@ import {
   Share2,
   Link2,
   Percent,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { Property, Owner } from '@/lib/types';
 import { Modal, FormField, StatusBadge, SmartImage } from './ui/Shared';
@@ -30,7 +33,7 @@ import { useToast } from './ui/Toast';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { propertySchema, PropertyFormValues } from '@/lib/validations/property';
-import { formatDateBR, createTempId } from '@/lib/utils';
+import { formatDateBR, createTempId, compareCodes, extractPortfolioCode } from '@/lib/utils';
 import { uploadMultipleImages } from '@/lib/storage-service';
 
 export default function PropertiesView({
@@ -55,6 +58,15 @@ export default function PropertiesView({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('Todos');
   const [filterPurpose, setFilterPurpose] = useState('Todos');
+  const [sortBy, setSortBy] = useState<
+    | 'owner_code_asc'
+    | 'owner_code_desc'
+    | 'owner_name_asc'
+    | 'address_asc'
+    | 'price_asc'
+    | 'price_desc'
+    | 'default'
+  >('owner_code_asc');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [isSearchingCep, setIsSearchingCep] = useState(false);
   const [showConfirmDelete, setShowConfirmDelete] = useState<string | null>(null);
@@ -233,20 +245,71 @@ export default function PropertiesView({
 
   const ownerMap = useMemo(() => new Map(owners.map(o => [o.id, o])), [owners]);
 
+  const getPropertyOwnerCode = (p: Property): string => {
+    const owner = ownerMap.get(p.ownerId);
+    return owner?.code?.trim() || extractPortfolioCode(p.observations);
+  };
+
   const filteredProperties = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    return properties.filter(p => {
+    const list = properties.filter(p => {
+      const owner = ownerMap.get(p.ownerId);
+      const propCode = extractPortfolioCode(p.observations).toLowerCase();
+      const ownerCode = (owner?.code || '').toLowerCase();
+      const ownerName = (owner?.name || '').toLowerCase();
       const matchSearch =
         !term ||
         p.address.toLowerCase().includes(term) ||
         p.neighborhood.toLowerCase().includes(term) ||
         p.city.toLowerCase().includes(term) ||
-        p.type.toLowerCase().includes(term);
+        p.type.toLowerCase().includes(term) ||
+        ownerCode.includes(term) ||
+        propCode.includes(term) ||
+        ownerName.includes(term);
       const matchStatus = filterStatus === 'Todos' || p.status === filterStatus;
       const matchPurpose = filterPurpose === 'Todos' || p.purpose === filterPurpose;
       return matchSearch && matchStatus && matchPurpose;
     });
-  }, [properties, searchTerm, filterStatus, filterPurpose]);
+
+    if (sortBy === 'default') return list;
+
+    return [...list].sort((a, b) => {
+      const ownerA = ownerMap.get(a.ownerId);
+      const ownerB = ownerMap.get(b.ownerId);
+      const codeA = ownerA?.code?.trim() || extractPortfolioCode(a.observations);
+      const codeB = ownerB?.code?.trim() || extractPortfolioCode(b.observations);
+
+      if (sortBy === 'owner_code_asc' || sortBy === 'owner_code_desc') {
+        const dir = sortBy === 'owner_code_asc' ? 'asc' : 'desc';
+        const cmp = compareCodes(codeA, codeB, dir);
+        if (cmp !== 0) return cmp;
+        const propCmp = compareCodes(
+          extractPortfolioCode(a.observations),
+          extractPortfolioCode(b.observations),
+          dir
+        );
+        if (propCmp !== 0) return propCmp;
+        return a.address.localeCompare(b.address, 'pt-BR', { sensitivity: 'base' });
+      }
+      if (sortBy === 'owner_name_asc') {
+        const nameA = ownerA?.name || '';
+        const nameB = ownerB?.name || '';
+        if (!nameA && nameB) return 1;
+        if (nameA && !nameB) return -1;
+        const cmp = nameA.localeCompare(nameB, 'pt-BR', { sensitivity: 'base' });
+        if (cmp !== 0) return cmp;
+        return compareCodes(codeA, codeB, 'asc');
+      }
+      if (sortBy === 'address_asc') {
+        return a.address.localeCompare(b.address, 'pt-BR', { sensitivity: 'base' });
+      }
+      const valA =
+        a.purpose === 'Venda' ? a.saleValue || 0 : a.adjustedRentValue || a.rentValue || 0;
+      const valB =
+        b.purpose === 'Venda' ? b.saleValue || 0 : b.adjustedRentValue || b.rentValue || 0;
+      return sortBy === 'price_asc' ? valA - valB : valB - valA;
+    });
+  }, [properties, searchTerm, filterStatus, filterPurpose, sortBy, ownerMap]);
 
   const onSubmit = (data: PropertyFormValues) => {
     const mergedPhotos = [...galleryPhotos];
@@ -368,21 +431,35 @@ export default function PropertiesView({
         </button>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-3 items-center">
-        <div className="flex-1 flex items-center gap-2 bg-surface border border-border rounded-xl px-4 py-2.5 w-full">
+      <div className="flex flex-col lg:flex-row flex-wrap gap-3 items-center">
+        <div className="flex-1 min-w-[240px] flex items-center gap-2 bg-surface border border-border rounded-xl px-4 py-2.5 w-full">
           <Search size={18} className="text-text-muted" />
           <input
             type="text"
-            placeholder="Buscar por endereço, bairro, cidade ou tipo..."
+            placeholder="Buscar por endereço, código ou nome do proprietário, bairro..."
             className="bg-transparent border-none text-sm w-full outline-none"
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
           />
         </div>
         <select
+          value={sortBy}
+          onChange={e => setSortBy(e.target.value as any)}
+          aria-label="Ordenar imóveis"
+          className="bg-surface border border-border rounded-xl px-4 py-2.5 text-sm font-semibold outline-none cursor-pointer w-full lg:w-auto text-text focus:border-primary"
+        >
+          <option value="owner_code_asc">Ordenar: Cód. Proprietário (001 → 999)</option>
+          <option value="owner_code_desc">Ordenar: Cód. Proprietário (999 → 001)</option>
+          <option value="owner_name_asc">Ordenar: Proprietário (A → Z)</option>
+          <option value="address_asc">Ordenar: Endereço (A → Z)</option>
+          <option value="price_asc">Ordenar: Menor Valor</option>
+          <option value="price_desc">Ordenar: Maior Valor</option>
+          <option value="default">Ordenar: Mais Recentes</option>
+        </select>
+        <select
           value={filterStatus}
           onChange={e => setFilterStatus(e.target.value)}
-          className="bg-surface border border-border rounded-xl px-4 py-2.5 text-sm outline-none cursor-pointer w-full md:w-auto text-text"
+          className="bg-surface border border-border rounded-xl px-4 py-2.5 text-sm outline-none cursor-pointer w-full lg:w-auto text-text"
         >
           <option value="Todos">Todos os Status</option>
           <option value="Disponível">Disponível</option>
@@ -392,14 +469,14 @@ export default function PropertiesView({
         <select
           value={filterPurpose}
           onChange={e => setFilterPurpose(e.target.value)}
-          className="bg-surface border border-border rounded-xl px-4 py-2.5 text-sm outline-none cursor-pointer w-full md:w-auto text-text"
+          className="bg-surface border border-border rounded-xl px-4 py-2.5 text-sm outline-none cursor-pointer w-full lg:w-auto text-text"
         >
           <option value="Todos">Todas as Finalidades</option>
           <option value="Aluguel">Aluguel</option>
           <option value="Venda">Venda</option>
           <option value="Aluguel e Venda">Aluguel e Venda</option>
         </select>
-        <div className="flex bg-surface border border-border rounded-xl p-1 w-full md:w-auto justify-center">
+        <div className="flex bg-surface border border-border rounded-xl p-1 w-full lg:w-auto justify-center">
           <button
             type="button"
             onClick={() => setViewMode('grid')}
@@ -452,6 +529,8 @@ export default function PropertiesView({
           {filteredProperties.map(property => {
             const photoCount =
               (property.photos?.length || 0) || (property.mainPhotoUrl ? 1 : 0);
+            const propOwner = ownerMap.get(property.ownerId);
+            const ownerCode = getPropertyOwnerCode(property);
             return (
               <div
                 key={property.id}
@@ -504,16 +583,29 @@ export default function PropertiesView({
                   </div>
                 </div>
                 <div className="p-6">
-                  <div className="text-[0.7rem] font-bold text-primary uppercase tracking-widest mb-1">
-                    {property.type}
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="text-[0.7rem] font-bold text-primary uppercase tracking-widest">
+                      {property.type}
+                    </div>
+                    {ownerCode && (
+                      <span className="px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-[0.65rem] font-mono font-bold">
+                        Cód. {ownerCode}
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-base font-bold truncate mb-1">
                     {property.address}
                     {property.houseNumber ? `, ${property.houseNumber}` : ''}
                   </h3>
-                  <p className="text-xs text-text-muted mb-4">
+                  <p className="text-xs text-text-muted mb-1.5">
                     {property.neighborhood}, {property.city}
                   </p>
+                  {propOwner && (
+                    <p className="text-[0.7rem] text-text-soft truncate mb-3 flex items-center gap-1.5">
+                      <User size={12} className="text-primary shrink-0" />
+                      <span className="truncate">{propOwner.name}</span>
+                    </p>
+                  )}
 
                   <div className="flex items-center justify-between py-4 border-y border-border mb-4">
                     <div className="flex flex-col items-center">
@@ -585,9 +677,29 @@ export default function PropertiesView({
       ) : (
         <div className="bg-surface border border-border rounded-xl overflow-hidden">
           <div className="overflow-x-auto custom-scrollbar">
-            <table className="w-full text-left border-collapse min-w-[780px]">
+            <table className="w-full text-left border-collapse min-w-[900px]">
               <thead>
                 <tr className="bg-surface2 border-b border-border">
+                  <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSortBy(prev =>
+                          prev === 'owner_code_asc' ? 'owner_code_desc' : 'owner_code_asc'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 hover:text-primary transition-colors uppercase"
+                    >
+                      Cód. / Proprietário
+                      {sortBy === 'owner_code_asc' ? (
+                        <ArrowUp size={13} className="text-primary" />
+                      ) : sortBy === 'owner_code_desc' ? (
+                        <ArrowDown size={13} className="text-primary" />
+                      ) : (
+                        <ArrowUpDown size={13} className="opacity-50" />
+                      )}
+                    </button>
+                  </th>
                   <th className="px-6 py-4 text-[0.7rem] font-bold uppercase tracking-wider text-text-muted">
                     Imóvel
                   </th>
@@ -606,12 +718,25 @@ export default function PropertiesView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filteredProperties.map(property => (
+                {filteredProperties.map(property => {
+                  const propOwner = ownerMap.get(property.ownerId);
+                  const ownerCode = getPropertyOwnerCode(property);
+                  return (
                   <tr
                     key={property.id}
                     className="hover:bg-surface2 transition-colors cursor-pointer"
                     onClick={() => setViewingProperty(property)}
                   >
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-primary/10 border border-primary/25 text-primary text-xs font-mono font-bold shrink-0">
+                          {ownerCode || '-'}
+                        </span>
+                        <span className="text-xs font-semibold text-text truncate max-w-[180px]">
+                          {propOwner?.name || '-'}
+                        </span>
+                      </div>
+                    </td>
                     <td className="px-6 py-4">
                       <div className="text-sm font-semibold">
                         {property.address}
@@ -694,7 +819,8 @@ export default function PropertiesView({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

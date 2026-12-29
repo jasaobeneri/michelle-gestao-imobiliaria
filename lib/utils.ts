@@ -120,3 +120,30 @@ export function createTempId(prefix = ''): string {
       : Date.now().toString(36).slice(-6);
   return prefix ? `${prefix}${raw.toUpperCase()}` : raw;
 }
+
+/**
+ * Extrai código de carteira do campo observações (ex: "[Código 010.01]") quando presente.
+ */
+export function extractPortfolioCode(observations?: string | null): string {
+  if (!observations) return '';
+  const match = observations.match(/\[Código\s+([^\]]+)\]/i);
+  return match?.[1]?.trim() || '';
+}
+
+/**
+ * Compara códigos alfanuméricos de forma natural (ex: "001.01" < "002.01" < "010.01"),
+ * mantendo registros sem código sempre ao final da listagem.
+ */
+export function compareCodes(
+  codeA: string | undefined | null,
+  codeB: string | undefined | null,
+  direction: 'asc' | 'desc' = 'asc'
+): number {
+  const a = (codeA || '').trim();
+  const b = (codeB || '').trim();
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const cmp = a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' });
+  return direction === 'asc' ? cmp : -cmp;
+}
