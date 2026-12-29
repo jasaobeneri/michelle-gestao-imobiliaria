@@ -1,20 +1,19 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Michelle Machado — Gestão Imobiliária
 
-# Run and deploy your AI Studio app
+Sistema web completo de vitrine pública e gestão imobiliária (proprietários, imóveis, inquilinos, contratos, financeiro, recibos e relatórios) construído com **Next.js 15**, **React 19**, **Tailwind CSS 4** e **Supabase**.
 
-This contains everything you need to run your app locally.
+## Como executar localmente
 
-View your app in AI Studio: https://ai.studio/apps/6f505225-bdf7-49bc-8b03-0f34d5474f78
-
-## Run Locally
-
-**Prerequisites:**  Node.js
-
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+1. Instale as dependências:
+   ```bash
+   npm install
+   ```
+2. Configure as variáveis do Supabase no arquivo `.env.local` (veja `.env.example`):
+   ```env
+   NEXT_PUBLIC_SUPABASE_URL=sua_url_do_supabase
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=sua_anon_key_do_supabase
+   ```
+3. Inicie o servidor de desenvolvimento:
+   ```bash
+   npm run dev
+   ```

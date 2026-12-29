@@ -19,14 +19,15 @@ const dateOptional = z.any().transform(v => {
 
 export const propertySchema = z.object({
   id: z.string().optional(),
-  ownerId: z.string().min(1, "Selecione um proprietário"),
-  type: z.string().min(1, "O tipo do imóvel é obrigatório"),
-  address: z.string().min(3, "O endereço é obrigatório"),
+  ownerId: z.string().min(1, 'Selecione um proprietário'),
+  type: z.string().min(1, 'O tipo do imóvel é obrigatório'),
+  address: z.string().min(3, 'O endereço é obrigatório'),
   houseNumber: z.string().optional(),
-  neighborhood: z.string().min(2, "Bairro é obrigatório"),
-  city: z.string().min(2, "Cidade é obrigatória"),
-  state: z.string().min(2, "Estado é obrigatório"),
+  neighborhood: z.string().min(2, 'Bairro é obrigatório'),
+  city: z.string().min(2, 'Cidade é obrigatória'),
+  state: z.string().min(2, 'Estado é obrigatório'),
   zipCode: z.string().optional(),
+  area: num,
   bedrooms: num,
   bathrooms: num,
   parkingSpots: num,
@@ -42,7 +43,8 @@ export const propertySchema = z.object({
   externalLink: z.string().optional(),
   videoLink: z.string().optional(),
   mainPhotoUrl: z.string().optional(),
-  observations: z.string().optional()
+  photos: z.array(z.string()).optional(),
+  observations: z.string().optional(),
 });
 
 export type PropertyFormValues = {
@@ -55,6 +57,7 @@ export type PropertyFormValues = {
   city: string;
   state: string;
   zipCode?: string;
+  area?: number;
   bedrooms: number;
   bathrooms: number;
   parkingSpots: number;
@@ -70,5 +73,6 @@ export type PropertyFormValues = {
   externalLink?: string;
   videoLink?: string;
   mainPhotoUrl?: string;
+  photos?: string[];
   observations?: string;
 };

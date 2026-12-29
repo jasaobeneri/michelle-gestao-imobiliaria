@@ -1,19 +1,19 @@
-// ─── Correção de segurança: senha removida do tipo AdminUser ───────────────
+export type AdminRole = 'Administrador' | 'Gestor' | 'Corretor' | string;
+
 export type AdminUser = {
   id: string;
   email: string;
   name: string;
-  role: string;
+  role: AdminRole;
 };
 
 export type User = {
   id: string;
   email: string;
   name: string;
-  role: string;
+  role: AdminRole;
 };
 
-// ─── Tipo explícito para as configurações do sistema ───────────────────────
 export type AppSettings = {
   id?: string;
   name: string;
@@ -22,6 +22,7 @@ export type AppSettings = {
   phone: string;
   email: string;
   logo: string;
+  pixKey?: string;
   darkMode: boolean;
 };
 
@@ -111,6 +112,11 @@ export type Contract = {
   endReason?: string;
 };
 
+export type MaintenanceDeduction = {
+  description: string;
+  value: number;
+};
+
 export type Payment = {
   id: string;
   contractId: string;
@@ -125,6 +131,8 @@ export type Payment = {
   observations?: string;
   ownerPaymentDate?: string;
   ownerPaymentStatus?: 'Pendente' | 'Pago';
+  maintenanceDeductions?: MaintenanceDeduction[];
+  maintenanceTotal?: number;
 };
 
 export type Receipt = {
@@ -143,4 +151,47 @@ export type Receipt = {
   status?: 'Pendente' | 'Emitido';
   tenantName?: string;
   ownerName?: string;
+};
+
+export type Lead = {
+  id: string;
+  type: 'Interesse' | 'Captacao';
+  name: string;
+  phone: string;
+  email?: string;
+  propertyId?: string;
+  propertyTitle?: string;
+  offeredPurpose?: string;
+  offeredType?: string;
+  offeredNeighborhood?: string;
+  offeredValue?: number;
+  preferredVisit?: string;
+  message?: string;
+  status: 'Novo' | 'Em Atendimento' | 'Convertido' | 'Arquivado';
+  notes?: string;
+  createdAt?: string;
+};
+
+export type InspectionRoomCondition = 'Ótimo' | 'Bom' | 'Regular' | 'Com Avaria';
+
+export type InspectionRoomItem = {
+  room: string;
+  condition: InspectionRoomCondition;
+  notes: string;
+};
+
+export type Inspection = {
+  id: string;
+  contractId: string;
+  propertyId: string;
+  type: 'Entrada' | 'Saída';
+  date: string;
+  keysCount: number;
+  electricityMeter?: string;
+  waterMeter?: string;
+  gasMeter?: string;
+  rooms: InspectionRoomItem[];
+  photos?: string[];
+  generalNotes?: string;
+  createdAt?: string;
 };

@@ -1,8 +1,9 @@
-import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import React from "react";
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
 
 export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs))
+  return twMerge(clsx(inputs));
 }
 
 /**
@@ -30,8 +31,6 @@ export function formatCNPJ(value: string): string {
 
 /**
  * Detecta automaticamente se o valor é CPF ou CNPJ e formata.
- * CPF: até 11 dígitos → 000.000.000-00
- * CNPJ: mais de 11 dígitos → 00.000.000/0000-00
  */
 export function formatCpfCnpj(value: string | undefined | null): string {
   if (!value) return '';
@@ -43,7 +42,6 @@ export function formatCpfCnpj(value: string | undefined | null): string {
 
 /**
  * Máscara para uso em onChange de inputs de CPF/CNPJ.
- * Aplica a formatação enquanto o usuário digita.
  */
 export function maskCpfCnpj(e: React.ChangeEvent<HTMLInputElement>): void {
   e.target.value = formatCpfCnpj(e.target.value);
@@ -66,10 +64,8 @@ export function formatPhone(value: string | undefined | null): string {
   if (digits.length <= 2) return `(${digits}`;
   if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
   if (digits.length <= 10) {
-    // Fixo: (00) 0000-0000
     return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
   }
-  // Celular: (00) 00000-0000
   return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
 }
 
@@ -78,4 +74,49 @@ export function formatPhone(value: string | undefined | null): string {
  */
 export function maskPhone(e: React.ChangeEvent<HTMLInputElement>): void {
   e.target.value = formatPhone(e.target.value);
+}
+
+/**
+ * Normaliza telefone brasileiro para links wa.me (ex: 5553991651608).
+ */
+export function formatWhatsAppNumber(phone: string | undefined | null, fallback = '5553991651608'): string {
+  if (!phone) return fallback;
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 10) return fallback;
+  return digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
+}
+
+/**
+ * Escapa caracteres HTML para evitar injeção de código (XSS) em documentos gerados.
+ */
+export function escapeHtml(value: string | number | undefined | null): string {
+  if (value === undefined || value === null) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Formata string de data ISO (YYYY-MM-DD) ou BR (DD/MM/YYYY) com segurança para pt-BR.
+ */
+export function formatDateBR(dateStr: string | undefined | null): string {
+  if (!dateStr) return '-';
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(dateStr)) return dateStr;
+  const clean = dateStr.slice(0, 10);
+  const d = new Date(`${clean}T12:00:00`);
+  return isNaN(d.getTime()) ? dateStr : d.toLocaleDateString('pt-BR');
+}
+
+/**
+ * Gera um identificador curto temporário para novos registros antes da persistência no banco.
+ */
+export function createTempId(prefix = ''): string {
+  const raw =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 8)
+      : Date.now().toString(36).slice(-6);
+  return prefix ? `${prefix}${raw.toUpperCase()}` : raw;
 }

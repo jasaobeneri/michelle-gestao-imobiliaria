@@ -1,22 +1,47 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Sora } from 'next/font/google';
 import './globals.css';
+import { ToastProvider } from '@/components/ui/Toast';
 
 const sora = Sora({
   subsets: ['latin'],
-  weight: ['300', '400', '500', '600', '700', '800'],
+  weight: ['400', '500', '600', '700', '800'],
   variable: '--font-sora',
+  display: 'swap',
 });
 
+export const viewport: Viewport = {
+  themeColor: '#000000',
+  width: 'device-width',
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
-  title: 'Michelle Machado - Corretora de Imóveis',
-  description: 'Sistema avançado de gestão imobiliária para controle de propriedades, contratos e financeiro.',
+  title: 'Michelle Machado | Corretora de Imóveis & Gestão Imobiliária',
+  description:
+    'Aluguel, venda e gestão completa de imóveis residenciais e comerciais em Rio Grande/RS. Atendimento personalizado com Michelle Machado (CRECI 58340 F).',
+  keywords: [
+    'imóveis Rio Grande RS',
+    'aluguel Rio Grande',
+    'venda de imóveis Rio Grande',
+    'Michelle Machado corretora',
+    'gestão imobiliária',
+  ],
+  openGraph: {
+    title: 'Michelle Machado - Corretora de Imóveis',
+    description:
+      'Aluguel, venda e administração completa de imóveis em Rio Grande/RS.',
+    locale: 'pt_BR',
+    type: 'website',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="pt-BR" className={sora.variable} suppressHydrationWarning>
-      <body suppressHydrationWarning className="font-sans">{children}</body>
+      <body suppressHydrationWarning className="font-sans">
+        <ToastProvider>{children}</ToastProvider>
+      </body>
     </html>
   );
 }

@@ -1,14 +1,42 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Home, Mail, Lock, Globe, Bell, LogOut, LayoutDashboard, UserCircle, Users, DollarSign, Printer, BarChart3, Settings, Plus, Calendar } from 'lucide-react';
+import {
+  Home,
+  Mail,
+  Lock,
+  Globe,
+  Bell,
+  LogOut,
+  LayoutDashboard,
+  UserCircle,
+  Users,
+  DollarSign,
+  Printer,
+  BarChart3,
+  Settings,
+  Calendar,
+  FileText,
+  Menu,
+  X,
+  Sun,
+  Moon,
+  KeyRound,
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Sparkles,
+} from 'lucide-react';
+import { differenceInMonths } from 'date-fns';
 import { motion, AnimatePresence } from 'motion/react';
-import Image from 'next/image';
-import { User, Owner, Tenant, Property, Contract, Payment, Receipt, AdminUser, AppSettings } from '@/lib/types';
+import dynamic from 'next/dynamic';
+import { AppSettings } from '@/lib/types';
 import { useRealEstateData } from '@/hooks/useRealEstateData';
 import { db } from '@/lib/supabase-service';
-
-import dynamic from 'next/dynamic';
+import { getSupabase } from '@/lib/supabase';
+import { SmartImage } from '@/components/ui/Shared';
+import { useToast } from '@/components/ui/Toast';
 
 // Dynamic View Components
 const DashboardView = dynamic(() => import('@/components/DashboardView'), { loading: () => <ViewLoading /> });
@@ -22,121 +50,364 @@ const ReportsView = dynamic(() => import('@/components/ReportsView'), { loading:
 const SettingsView = dynamic(() => import('@/components/SettingsView'), { loading: () => <ViewLoading /> });
 const PublicPropertiesView = dynamic(() => import('@/components/PublicPropertiesView'), { loading: () => <ViewLoading /> });
 const SobrePage = dynamic(() => import('@/components/SobrePage'), { loading: () => <ViewLoading /> });
+const LeadsView = dynamic(() => import('@/components/LeadsView'), { loading: () => <ViewLoading /> });
+
+const DEFAULT_SETTINGS: AppSettings = {
+  name: 'Michelle Machado',
+  cnpj: '',
+  creci: '58340 F',
+  phone: '(53) 99165-1608',
+  email: 'michellecorretoradeimoveis@gmail.com',
+  logo: 'https://picsum.photos/seed/logo/200/200',
+  darkMode: true,
+};
+
+type ViewKey =
+  | 'dashboard'
+  | 'leads'
+  | 'owners'
+  | 'properties'
+  | 'tenants'
+  | 'contracts'
+  | 'financial'
+  | 'receipts'
+  | 'reports'
+  | 'settings';
+
+function loadCachedSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  try {
+    const saved = localStorage.getItem('michelle_settings');
+    if (saved) {
+      const parsed = JSON.parse(saved) as Partial<AppSettings>;
+      return { ...DEFAULT_SETTINGS, ...parsed };
+    }
+  } catch {
+    localStorage.removeItem('michelle_settings');
+  }
+  return DEFAULT_SETTINGS;
+}
 
 export default function MichelleApp() {
+  const { toast } = useToast();
   const [currentPage, setCurrentPage] = useState<'imoveis' | 'sobre'>('imoveis');
-  const [activeView, setActiveView] = useState('dashboard');
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const defaultSettings: AppSettings = {
-    name: "Michelle Machado",
-    cnpj: "",
-    creci: "58340 F",
-    phone: "(53) 99165-1608",
-    email: "michellecorretoradeimoveis@gmail.com",
-    logo: "https://picsum.photos/seed/logo/200/200",
-    darkMode: true
-  };
+  const [activeView, setActiveView] = useState<ViewKey>('dashboard');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(loadCachedSettings);
+  const [isDark, setIsDark] = useState<boolean>(() => loadCachedSettings().darkMode !== false);
 
-  const [settings, setSettings] = useState<AppSettings>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('michelle_settings');
-      if (saved) return JSON.parse(saved);
-    }
-    return defaultSettings;
-  });
-
-  // Carrega settings do Supabase ao iniciar
+  // Sincroniza configurações remotas do Supabase ao iniciar
   useEffect(() => {
-    const loadSettings = async () => {
-      try {
-        const remote = await db.settings.get();
-        if (remote) {
-          setSettings(remote);
-          localStorage.setItem('michelle_settings', JSON.stringify(remote));
-        }
-      } catch (err) {
-        console.warn('Não foi possível carregar configurações do banco:', err);
-      }
-    };
     if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      loadSettings();
+      db.settings
+        .get()
+        .then(remote => {
+          if (remote) {
+            setSettings(remote);
+            if (typeof remote.darkMode === 'boolean') {
+              setIsDark(remote.darkMode);
+            }
+            localStorage.setItem('michelle_settings', JSON.stringify(remote));
+          }
+        })
+        .catch(err => console.warn('Não foi possível carregar configurações do banco:', err));
     }
   }, []);
 
+  // Sincroniza classe body.light com o tema atual
+  useEffect(() => {
+    document.body.classList.toggle('light', !isDark);
+  }, [isDark]);
+
+  const toggleTheme = () => {
+    setIsDark(prev => {
+      const next = !prev;
+      const updated = { ...settings, darkMode: next };
+      setSettings(updated);
+      try {
+        localStorage.setItem('michelle_settings', JSON.stringify(updated));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'forgot'>('login');
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [isSendingRecovery, setIsSendingRecovery] = useState(false);
+  const [isVerifyingCode, setIsVerifyingCode] = useState(false);
+  const [recoverySent, setRecoverySent] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+
+  // Estado para redefinir nova senha ao abrir link/código de recuperação
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+  const [confirmRecoveryPassword, setConfirmRecoveryPassword] = useState('');
+  const [showNewRecoveryPassword, setShowNewRecoveryPassword] = useState(false);
+  const [isSavingRecoveredPassword, setIsSavingRecoveredPassword] = useState(false);
+
   const [showNotifications, setShowNotifications] = useState(false);
 
   const {
-    isLoggedIn, showPublic, user, loginError, isLoading, isDataLoading,
-    owners, tenants, properties, contracts, payments, receipts, adminUsers,
-
-    setShowPublic, setAdminUsers,
-    handleLogin, handleLogout,
-    handleAddOwner, handleUpdateOwner, handleDeleteOwner,
-    handleAddTenant, handleUpdateTenant, handleDeleteTenant,
-    handleAddProperty, handleUpdateProperty, handleDeleteProperty,
-    handleAddContract, handleUpdateContract, handleDeleteContract, handleEndContract,
-    handlePaymentUpdate, handleAddReceipt, handleUpdateReceipt, handleDeleteReceipt
+    isLoggedIn,
+    isPasswordRecovery,
+    setIsPasswordRecovery,
+    showPublic,
+    user,
+    loginError,
+    isLoading,
+    isDataLoading,
+    owners,
+    tenants,
+    properties,
+    contracts,
+    payments,
+    receipts,
+    adminUsers,
+    leads,
+    inspections,
+    setLeads,
+    setShowPublic,
+    handleLogin,
+    handleLogout,
+    handleAddAdminUser,
+    handleUpdateAdminUser,
+    handleDeleteAdminUser,
+    handleAddLead,
+    handleUpdateLead,
+    handleDeleteLead,
+    handleAddInspection,
+    handleDeleteInspection,
+    handleAddOwner,
+    handleUpdateOwner,
+    handleDeleteOwner,
+    handleAddTenant,
+    handleUpdateTenant,
+    handleDeleteTenant,
+    handleAddProperty,
+    handleUpdateProperty,
+    handleDeleteProperty,
+    handleAddContract,
+    handleUpdateContract,
+    handleDeleteContract,
+    handleEndContract,
+    handlePaymentUpdate,
+    handleAddReceipt,
+    handleUpdateReceipt,
+    handleDeleteReceipt,
   } = useRealEstateData();
 
+  const propertyMap = useMemo(() => new Map(properties.map(p => [p.id, p])), [properties]);
+  const contractMap = useMemo(() => new Map(contracts.map(c => [c.id, c])), [contracts]);
+
+  // Permissões por perfil (Administrador, Gestor, Corretor)
+  const normalizedRole = user?.role || 'Administrador';
+  const isBroker = normalizedRole === 'Corretor';
+  const isAdmin =
+    normalizedRole === 'Administrador' ||
+    normalizedRole === 'admin' ||
+    normalizedRole === 'ADMIN';
+  const canDeleteRecords = !isBroker;
+
+  useEffect(() => {
+    if (
+      isBroker &&
+      (activeView === 'owners' ||
+        activeView === 'financial' ||
+        activeView === 'receipts' ||
+        activeView === 'reports' ||
+        activeView === 'contracts')
+    ) {
+      setActiveView('properties');
+    }
+  }, [isBroker, activeView]);
+
+  const newLeadsCount = useMemo(
+    () => leads.filter(l => l.status === 'Novo').length,
+    [leads]
+  );
+
   const notifications = useMemo(() => {
-    const alerts: { id: string; title: string; type: 'vencendo' | 'atrasado'; detail?: string }[] = [];
-    
-    // Contratos vencendo nos próximos 30 dias
+    const alerts: {
+      id: string;
+      title: string;
+      type: 'vencendo' | 'atrasado' | 'reajuste' | 'lead';
+      targetView: ViewKey;
+      detail?: string;
+    }[] = [];
+
+    if (newLeadsCount > 0) {
+      alerts.push({
+        id: 'new-leads',
+        title: 'Novos Leads / Visitas',
+        detail: `${newLeadsCount} contato(s) novo(s) aguardando atendimento`,
+        type: 'lead',
+        targetView: 'leads',
+      });
+    }
+
     const today = new Date();
     const next30 = new Date();
     next30.setDate(today.getDate() + 30);
-    
-    contracts.filter(c => c.status === 'Ativo' || c.status === 'Vencendo').forEach(c => {
-      if (!c.endDate) return;
-      
-      let s = c.endDate;
-      if (s.includes('/')) {
-        const [d, m, y] = s.split('/');
-        s = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-      }
-      const endDate = new Date(s + 'T12:00:00');
-      
-      if (!isNaN(endDate.getTime()) && endDate >= today && endDate <= next30) {
-        const prop = properties.find(p => p.id === c.propertyId);
+
+    if (!isBroker) {
+      contracts.forEach(c => {
+        if (c.status !== 'Ativo' && c.status !== 'Vencendo') return;
+        const prop = propertyMap.get(c.propertyId);
+
+        // Aniversário de reajuste anual (11+ meses sem reajuste)
+        const refStr = prop?.lastAdjustmentDate || c.startDate;
+        if (refStr) {
+          const refDate = new Date(`${refStr.slice(0, 10)}T12:00:00`);
+          if (!isNaN(refDate.getTime()) && differenceInMonths(today, refDate) >= 11) {
+            alerts.push({
+              id: `adj-${c.id}`,
+              title: 'Reajuste anual pendente',
+              detail: `${prop?.address || 'Imóvel'} (${c.adjustmentIndex || 'IGP-M'})`,
+              type: 'reajuste',
+              targetView: 'contracts',
+            });
+          }
+        }
+
+        if (!c.endDate) return;
+        let s = c.endDate;
+        if (s.includes('/')) {
+          const [d, m, y] = s.split('/');
+          s = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+        }
+        const endDate = new Date(s + 'T12:00:00');
+
+        if (!isNaN(endDate.getTime()) && endDate >= today && endDate <= next30) {
+          alerts.push({
+            id: `cont-${c.id}`,
+            title: 'Contrato vencendo',
+            detail: `${prop?.address || 'Imóvel'} em ${endDate.toLocaleDateString('pt-BR')}`,
+            type: 'vencendo',
+            targetView: 'contracts',
+          });
+        }
+      });
+
+      payments.forEach(p => {
+        if (p.status !== 'Atrasado') return;
+        const contract = contractMap.get(p.contractId);
+        const prop = contract ? propertyMap.get(contract.propertyId) : undefined;
         alerts.push({
-          id: `cont-${c.id}`,
-          title: `Contrato vencendo`,
-          detail: `${prop?.address || 'Imóvel'} em ${endDate.toLocaleDateString('pt-BR')}`,
-          type: 'vencendo'
+          id: `pay-${p.id}`,
+          title: 'Aluguel atrasado',
+          detail: `${prop?.address || 'Imóvel'} (Ref: ${p.competence})`,
+          type: 'atrasado',
+          targetView: 'financial',
         });
-      }
-    });
-    
-    // Aluguéis atrasados
-    payments.filter(p => p.status === 'Atrasado').forEach(p => {
-       const contract = contracts.find(c => c.id === p.contractId);
-       const prop = properties.find(pr => pr.id === contract?.propertyId);
-       alerts.push({
-         id: `pay-${p.id}`,
-         title: `Aluguel atrasado`,
-         detail: `${prop?.address || 'Imóvel'} (Ref: ${p.competence})`,
-         type: 'atrasado'
-       });
-    });
-    
+      });
+    }
+
     return alerts;
-  }, [contracts, payments, properties]);
+  }, [contracts, payments, propertyMap, contractMap, newLeadsCount, isBroker]);
 
   const handleLoginFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await handleLogin(email, password);
   };
 
-  const toggleTheme = () => {
-    const newTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(newTheme);
-    if (newTheme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
+  const handleRequestPasswordRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmail = recoveryEmail.trim().toLowerCase();
+    if (!targetEmail) return;
+
+    const supabase = getSupabase();
+    if (!supabase) {
+      setRecoveryError('Cliente Supabase não configurado. Verifique o arquivo .env.local.');
+      return;
     }
+
+    setIsSendingRecovery(true);
+    setRecoveryError(null);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo: window.location.origin,
+      });
+      if (error) throw error;
+      setRecoverySent(true);
+    } catch (err: any) {
+      setRecoveryError(err?.message || 'Não foi possível enviar o e-mail de recuperação.');
+    } finally {
+      setIsSendingRecovery(false);
+    }
+  };
+
+  const handleVerifyRecoveryCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmail = recoveryEmail.trim().toLowerCase();
+    const token = recoveryCode.trim();
+    if (!targetEmail || !token) return;
+
+    const supabase = getSupabase();
+    if (!supabase) return;
+
+    setIsVerifyingCode(true);
+    setRecoveryError(null);
+    try {
+      const { error } = await supabase.auth.verifyOtp({
+        email: targetEmail,
+        token,
+        type: 'recovery',
+      });
+      if (error) throw error;
+      setRecoveryCode('');
+      setIsPasswordRecovery(true);
+    } catch (err: any) {
+      setRecoveryError('Código inválido ou expirado. Solicite um novo link/código.');
+    } finally {
+      setIsVerifyingCode(false);
+    }
+  };
+
+  const handleSaveRecoveredPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newRecoveryPassword.length < 6) {
+      toast.warning('A nova senha deve ter no mínimo 6 caracteres.');
+      return;
+    }
+    if (newRecoveryPassword !== confirmRecoveryPassword) {
+      toast.error('A confirmação da senha não confere.');
+      return;
+    }
+
+    const supabase = getSupabase();
+    if (!supabase) {
+      toast.error('Cliente Supabase não configurado.');
+      return;
+    }
+
+    setIsSavingRecoveredPassword(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newRecoveryPassword });
+      if (error) throw error;
+
+      setNewRecoveryPassword('');
+      setConfirmRecoveryPassword('');
+      setIsPasswordRecovery(false);
+      setAuthMode('login');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      toast.success('Nova senha definida com sucesso! Acesso restaurado.');
+    } catch (err: any) {
+      toast.error('Erro ao redefinir senha: ' + (err?.message || 'Solicite um novo link.'));
+    } finally {
+      setIsSavingRecoveredPassword(false);
+    }
+  };
+
+  const navigateTo = (view: ViewKey) => {
+    setActiveView(view);
+    setIsSidebarOpen(false);
   };
 
   if (isDataLoading) {
@@ -150,9 +421,111 @@ export default function MichelleApp() {
     );
   }
 
+  // Tela prioritária quando o usuário abre o link de recuperação de senha do e-mail
+  if (isPasswordRecovery) {
+    return (
+      <div className="relative min-h-screen w-full bg-sidebar-bg flex items-center justify-center p-4 overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_50%_0%,rgba(200,169,110,0.12)_0%,transparent_70%)] pointer-events-none" />
+        <div className="absolute inset-0 bg-[linear-gradient(var(--sidebar-border)_1px,transparent_1px),linear-gradient(90deg,var(--sidebar-border)_1px,transparent_1px)] bg-[length:48px_48px] opacity-40" />
+
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="relative bg-surface border border-border p-8 sm:p-10 rounded-[20px] w-full max-w-[420px] shadow-[0_32px_64px_rgba(0,0,0,0.6)]"
+        >
+          <div className="flex flex-col items-center text-center mb-6">
+            <div className="w-14 h-14 rounded-2xl bg-primary/15 border border-primary/30 text-primary flex items-center justify-center mb-4">
+              <KeyRound size={28} />
+            </div>
+            <h1 className="text-xl font-black tracking-tight text-primary uppercase">
+              Definir Nova Senha
+            </h1>
+            <p className="text-xs text-text-muted mt-1.5 leading-relaxed">
+              Crie uma nova senha segura para acessar o painel administrativo.
+            </p>
+          </div>
+
+          <form onSubmit={handleSaveRecoveredPassword} className="space-y-4">
+            <div className="space-y-2">
+              <label className="block text-[0.75rem] font-bold text-text-soft uppercase tracking-wider">
+                Nova Senha
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" size={18} />
+                <input
+                  type={showNewRecoveryPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={newRecoveryPassword}
+                  onChange={e => setNewRecoveryPassword(e.target.value)}
+                  placeholder="Mínimo de 6 caracteres"
+                  className="w-full pl-11 pr-11 py-3 bg-surface2 border border-border rounded-xl text-text text-sm focus:border-primary focus:ring-4 focus:ring-primary/15"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewRecoveryPassword(v => !v)}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text"
+                >
+                  {showNewRecoveryPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[0.75rem] font-bold text-text-soft uppercase tracking-wider">
+                Confirmar Nova Senha
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" size={18} />
+                <input
+                  type={showNewRecoveryPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={confirmRecoveryPassword}
+                  onChange={e => setConfirmRecoveryPassword(e.target.value)}
+                  placeholder="Repita a nova senha"
+                  className="w-full pl-11 pr-4 py-3 bg-surface2 border border-border rounded-xl text-text text-sm focus:border-primary focus:ring-4 focus:ring-primary/15"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSavingRecoveredPassword}
+              className="w-full py-3.5 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl font-bold text-sm cursor-pointer hover:opacity-90 transition-all disabled:opacity-50"
+            >
+              {isSavingRecoveredPassword ? 'Salvando nova senha...' : 'Salvar e Acessar Sistema'}
+            </button>
+          </form>
+
+          <div className="mt-5 pt-5 border-t border-border text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setIsPasswordRecovery(false);
+                if (typeof window !== 'undefined') {
+                  window.history.replaceState(null, '', window.location.pathname);
+                }
+              }}
+              className="text-xs font-bold text-text-muted hover:text-primary transition-colors"
+            >
+              Cancelar
+            </button>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
   if (showPublic) {
     if (currentPage === 'sobre') {
-      return <SobrePage settings={settings} onBack={() => setCurrentPage('imoveis')} onGoToLogin={() => setShowPublic(false)} />;
+      return (
+        <SobrePage
+          settings={settings}
+          onBack={() => setCurrentPage('imoveis')}
+          onGoToLogin={() => setShowPublic(false)}
+        />
+      );
     }
     return (
       <PublicPropertiesView
@@ -160,30 +533,31 @@ export default function MichelleApp() {
         settings={settings}
         onGoToLogin={() => setShowPublic(false)}
         onGoToAbout={() => setCurrentPage('sobre')}
+        onLeadCreated={lead => setLeads(prev => [lead, ...prev])}
       />
     );
   }
 
   if (!isLoggedIn) {
     return (
-      <div className="relative h-screen w-full bg-sidebar-bg flex items-center justify-center overflow-hidden">
+      <div className="relative min-h-screen w-full bg-sidebar-bg flex items-center justify-center p-4 overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_50%_0%,rgba(200,169,110,0.12)_0%,transparent_70%)] pointer-events-none" />
         <div className="absolute inset-0 bg-[linear-gradient(var(--sidebar-border)_1px,transparent_1px),linear-gradient(90deg,var(--sidebar-border)_1px,transparent_1px)] bg-[length:48px_48px] opacity-40" />
 
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="relative bg-surface border border-border p-10 rounded-[20px] w-[420px] shadow-[0_32px_64px_rgba(0,0,0,0.6)]"
+          className="relative bg-surface border border-border p-8 sm:p-10 rounded-[20px] w-full max-w-[420px] shadow-[0_32px_64px_rgba(0,0,0,0.6)]"
         >
-          <div className="flex flex-col items-center text-center mb-10">
+          <div className="flex flex-col items-center text-center mb-8">
             <div className="w-full max-w-[240px] aspect-[2/1] bg-primary/5 rounded-2xl flex items-center justify-center text-white shadow-2xl shadow-primary/10 overflow-hidden mb-6 p-4 border border-border/50">
               {settings.logo ? (
                 <div className="relative w-full h-full">
-                  <Image 
-                    src={settings.logo} 
-                    alt="Logo" 
-                    fill 
-                    className="object-contain" 
+                  <SmartImage
+                    src={settings.logo}
+                    alt={settings.name}
+                    fill
+                    className="object-contain"
                     priority
                   />
                 </div>
@@ -192,69 +566,223 @@ export default function MichelleApp() {
               )}
             </div>
             <div className="space-y-1">
-              <div className="text-2xl font-black tracking-tight text-primary uppercase leading-tight">{settings.name}</div>
-              <div className="text-[0.7rem] font-bold tracking-[0.4em] text-text-muted uppercase">Gestão Imobiliária</div>
+              <div className="text-2xl font-black tracking-tight text-primary uppercase leading-tight">
+                {settings.name}
+              </div>
+              <div className="text-[0.7rem] font-bold tracking-[0.4em] text-text-muted uppercase">
+                Gestão Imobiliária
+              </div>
             </div>
           </div>
 
-          <p className="text-[0.85rem] text-text-muted mb-8">Sistema de Gestão Imobiliária Avançada</p>
+          {authMode === 'login' ? (
+            <>
+              <p className="text-[0.85rem] text-text-muted mb-6 text-center">
+                Sistema de Gestão Imobiliária Avançada
+              </p>
 
-          <form onSubmit={handleLoginFormSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <label className="block text-[0.75rem] font-bold text-text-soft uppercase tracking-wider">E-mail</label>
-              <div className="relative">
-                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" size={20} />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="seu@email.com"
-                  className="w-full pl-11 pr-4 py-3 bg-surface2 border border-border rounded-xl text-text text-sm focus:border-primary focus:ring-4 focus:ring-primary/15"
-                />
+              <form onSubmit={handleLoginFormSubmit} className="space-y-4">
+                <div className="space-y-2">
+                  <label className="block text-[0.75rem] font-bold text-text-soft uppercase tracking-wider">
+                    E-mail
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
+                      size={20}
+                    />
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                      placeholder="seu@email.com"
+                      className="w-full pl-11 pr-4 py-3 bg-surface2 border border-border rounded-xl text-text text-sm focus:border-primary focus:ring-4 focus:ring-primary/15"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[0.75rem] font-bold text-text-soft uppercase tracking-wider">
+                      Senha
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecoveryEmail(email);
+                        setRecoverySent(false);
+                        setRecoveryError(null);
+                        setAuthMode('forgot');
+                      }}
+                      className="text-[0.72rem] font-bold text-primary hover:underline"
+                    >
+                      Esqueci minha senha
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Lock
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
+                      size={20}
+                    />
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full pl-11 pr-11 py-3 bg-surface2 border border-border rounded-xl text-text text-sm focus:border-primary focus:ring-4 focus:ring-primary/15"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword(v => !v)}
+                      aria-label="Mostrar ou ocultar senha"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text"
+                    >
+                      {showLoginPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-3.5 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl font-bold text-sm cursor-pointer hover:opacity-90 transition-all active:scale-[0.98] disabled:opacity-50"
+                >
+                  {isLoading ? 'Autenticando...' : 'Acessar Sistema'}
+                </button>
+              </form>
+
+              {loginError && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  className="mt-4 p-3 bg-danger/10 border border-danger/25 rounded-lg text-danger text-[0.85rem] text-center"
+                >
+                  E-mail ou senha incorretos.
+                </motion.div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-4">
+              <div className="text-center mb-2">
+                <h2 className="text-base font-black text-text uppercase tracking-wide">
+                  Recuperar Acesso
+                </h2>
+                <p className="text-xs text-text-muted mt-1 leading-relaxed">
+                  Informe seu e-mail administrativo para receber o link de redefinição de senha.
+                </p>
               </div>
-            </div>
 
-            <div className="space-y-2">
-              <label className="block text-[0.75rem] font-bold text-text-soft uppercase tracking-wider">Senha</label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" size={20} />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-11 pr-4 py-3 bg-surface2 border border-border rounded-xl text-text text-sm focus:border-primary focus:ring-4 focus:ring-primary/15"
-                />
-              </div>
-            </div>
+              {!recoverySent ? (
+                <form onSubmit={handleRequestPasswordRecovery} className="space-y-4">
+                  <div className="space-y-2">
+                    <label className="block text-[0.75rem] font-bold text-text-soft uppercase tracking-wider">
+                      E-mail Cadastrado
+                    </label>
+                    <div className="relative">
+                      <Mail
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
+                        size={20}
+                      />
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={recoveryEmail}
+                        onChange={e => setRecoveryEmail(e.target.value)}
+                        placeholder="seu@email.com"
+                        className="w-full pl-11 pr-4 py-3 bg-surface2 border border-border rounded-xl text-text text-sm focus:border-primary focus:ring-4 focus:ring-primary/15"
+                      />
+                    </div>
+                  </div>
 
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full py-3.5 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl font-bold text-sm cursor-pointer hover:opacity-90 transition-all active:scale-[0.98] disabled:opacity-50"
-            >
-              {isLoading ? 'Autenticando...' : 'Acessar Sistema'}
-            </button>
-          </form>
+                  <button
+                    type="submit"
+                    disabled={isSendingRecovery}
+                    className="w-full py-3.5 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl font-bold text-sm cursor-pointer hover:opacity-90 transition-all disabled:opacity-50"
+                  >
+                    {isSendingRecovery ? 'Enviando instruções...' : 'Enviar Link de Recuperação'}
+                  </button>
+                </form>
+              ) : (
+                <div className="space-y-4">
+                  <div className="p-4 bg-success/10 border border-success/25 rounded-xl text-xs text-text space-y-1.5 leading-relaxed">
+                    <div className="flex items-center gap-2 font-bold text-success text-sm">
+                      <CheckCircle2 size={18} /> E-mail enviado!
+                    </div>
+                    <p className="text-text-soft">
+                      Enviamos um link de recuperação para{' '}
+                      <strong className="text-text">{recoveryEmail}</strong>. Verifique sua caixa
+                      de entrada (e a pasta de Spam) e clique no link para criar uma nova senha.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={handleVerifyRecoveryCode}
+                    className="p-3.5 bg-surface2 border border-border rounded-xl space-y-2.5"
+                  >
+                    <label className="block text-[0.7rem] font-bold text-text-muted uppercase tracking-wider">
+                      Recebeu um código numérico no e-mail? (Opcional)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={recoveryCode}
+                        onChange={e => setRecoveryCode(e.target.value)}
+                        placeholder="Código do e-mail"
+                        className="flex-1 px-3 py-2 bg-surface border border-border rounded-lg text-text text-sm focus:border-primary"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isVerifyingCode || !recoveryCode.trim()}
+                        className="px-4 py-2 bg-primary text-white rounded-lg text-xs font-bold hover:opacity-90 transition-all disabled:opacity-50"
+                      >
+                        {isVerifyingCode ? '...' : 'Validar'}
+                      </button>
+                    </div>
+                  </form>
+
+                  <button
+                    type="button"
+                    onClick={() => setRecoverySent(false)}
+                    className="w-full text-center text-xs font-bold text-primary hover:underline"
+                  >
+                    Reenviar para outro e-mail
+                  </button>
+                </div>
+              )}
+
+              {recoveryError && (
+                <div className="p-3 bg-danger/10 border border-danger/25 rounded-lg text-danger text-xs text-center">
+                  {recoveryError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setRecoveryError(null);
+                }}
+                className="w-full py-2.5 text-xs font-bold text-text-muted hover:text-text transition-all flex items-center justify-center gap-1.5"
+              >
+                <ArrowLeft size={14} /> Voltar para o Login
+              </button>
+            </div>
+          )}
 
           <div className="mt-6 pt-6 border-t border-border">
             <button
+              type="button"
               onClick={() => setShowPublic(true)}
               className="w-full py-3 bg-surface2 border border-border text-text-soft rounded-xl font-bold text-sm hover:border-primary transition-all flex items-center justify-center gap-2"
             >
               <Globe size={18} /> Ver Imóveis Disponíveis
             </button>
           </div>
-
-          {loginError && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              className="mt-4 p-3 bg-danger/10 border border-danger/25 rounded-lg text-danger text-[0.85rem]"
-            >
-              E-mail ou senha incorretos.
-            </motion.div>
-          )}
         </motion.div>
       </div>
     );
@@ -262,62 +790,163 @@ export default function MichelleApp() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-bg text-text">
+      {/* Mobile Sidebar Backdrop */}
+      {isSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden"
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className="w-64 min-w-[256px] bg-sidebar-bg border-r border-sidebar-border flex flex-col p-6">
-        <div className="px-2 pb-10">
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 min-w-[256px] bg-sidebar-bg border-r border-sidebar-border flex flex-col p-6 transition-transform duration-300 md:static md:translate-x-0 ${
+          isSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex items-center justify-end md:hidden mb-2">
+          <button
+            type="button"
+            onClick={() => setIsSidebarOpen(false)}
+            aria-label="Fechar menu"
+            className="p-1.5 rounded-lg text-text-muted hover:text-text hover:bg-surface2"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="px-2 pb-8">
           <div className="flex flex-col items-center">
-            <div 
-              className="w-full aspect-[2/1] bg-primary/5 rounded-2xl flex items-center justify-center text-white shadow-2xl shadow-primary/10 overflow-hidden cursor-pointer group relative transition-all hover:bg-primary/10" 
-              onClick={() => settings.logo && window.open(settings.logo, '_blank')} 
+            <div
+              className="w-full aspect-[2/1] bg-primary/5 rounded-2xl flex items-center justify-center text-white shadow-2xl shadow-primary/10 overflow-hidden cursor-pointer group relative transition-all hover:bg-primary/10"
+              onClick={() => settings.logo && window.open(settings.logo, '_blank')}
               title="Ver logo em tamanho real"
             >
               {settings.logo ? (
                 <div className="relative w-full h-full">
-                  <Image 
-                    src={settings.logo} 
-                    alt="Logo" 
-                    fill 
-                    className="object-contain p-2 transition-transform duration-500 group-hover:scale-105" 
+                  <SmartImage
+                    src={settings.logo}
+                    alt={settings.name}
+                    fill
+                    className="object-contain p-2 transition-transform duration-500 group-hover:scale-105"
                   />
                 </div>
               ) : (
                 <Home size={32} className="text-primary" />
               )}
             </div>
-            
+
             <div className="mt-4 text-center">
-              <div className="text-sm font-black tracking-tight text-primary uppercase">{settings.name}</div>
-              <div className="text-[0.6rem] font-bold tracking-[0.3em] text-text-muted uppercase mt-1">Gestão Imobiliária</div>
+              <div className="text-sm font-black tracking-tight text-primary uppercase">
+                {settings.name}
+              </div>
+              <div className="text-[0.6rem] font-bold tracking-[0.3em] text-text-muted uppercase mt-1">
+                Gestão Imobiliária
+              </div>
             </div>
           </div>
         </div>
 
-        <nav className="flex-1 space-y-6 overflow-y-auto">
+        <nav className="flex-1 space-y-6 overflow-y-auto custom-scrollbar">
           <div className="space-y-1">
-            <div className="px-3 text-[0.65rem] font-bold text-text-muted uppercase tracking-widest mb-2">Menu Principal</div>
-            <NavItem active={activeView === 'dashboard'} onClick={() => setActiveView('dashboard')} icon={<LayoutDashboard size={18} />} label="Dashboard" />
-            <NavItem active={activeView === 'owners'} onClick={() => setActiveView('owners')} icon={<UserCircle size={18} />} label="Proprietários" />
-            <NavItem active={activeView === 'properties'} onClick={() => setActiveView('properties')} icon={<Home size={18} />} label="Imóveis" />
-            <NavItem active={activeView === 'tenants'} onClick={() => setActiveView('tenants')} icon={<Users size={18} />} label="Inquilinos" />
+            <div className="px-3 text-[0.65rem] font-bold text-text-muted uppercase tracking-widest mb-2">
+              Menu Principal
+            </div>
+            <NavItem
+              active={activeView === 'dashboard'}
+              onClick={() => navigateTo('dashboard')}
+              icon={<LayoutDashboard size={18} />}
+              label="Dashboard"
+            />
+            <NavItem
+              active={activeView === 'leads'}
+              onClick={() => navigateTo('leads')}
+              icon={<Sparkles size={18} />}
+              label="Leads & Captação"
+              badge={newLeadsCount > 0 ? newLeadsCount : undefined}
+            />
+            {!isBroker && (
+              <NavItem
+                active={activeView === 'owners'}
+                onClick={() => navigateTo('owners')}
+                icon={<UserCircle size={18} />}
+                label="Proprietários"
+              />
+            )}
+            <NavItem
+              active={activeView === 'properties'}
+              onClick={() => navigateTo('properties')}
+              icon={<Home size={18} />}
+              label="Imóveis"
+            />
+            <NavItem
+              active={activeView === 'tenants'}
+              onClick={() => navigateTo('tenants')}
+              icon={<Users size={18} />}
+              label="Inquilinos"
+            />
           </div>
 
-          <div className="space-y-1">
-            <div className="px-3 text-[0.65rem] font-bold text-text-muted uppercase tracking-widest mb-2">Operacional</div>
-            <NavItem active={activeView === 'financial'} onClick={() => setActiveView('financial')} icon={<DollarSign size={18} />} label="Financeiro" />
-            <NavItem active={activeView === 'receipts'} onClick={() => setActiveView('receipts')} icon={<Printer size={18} />} label="Recibos" />
-          </div>
+          {!isBroker && (
+            <div className="space-y-1">
+              <div className="px-3 text-[0.65rem] font-bold text-text-muted uppercase tracking-widest mb-2">
+                Operacional
+              </div>
+              <NavItem
+                active={activeView === 'contracts'}
+                onClick={() => navigateTo('contracts')}
+                icon={<FileText size={18} />}
+                label="Contratos & Vistorias"
+              />
+              <NavItem
+                active={activeView === 'financial'}
+                onClick={() => navigateTo('financial')}
+                icon={<DollarSign size={18} />}
+                label="Financeiro"
+              />
+              <NavItem
+                active={activeView === 'receipts'}
+                onClick={() => navigateTo('receipts')}
+                icon={<Printer size={18} />}
+                label="Recibos"
+              />
+            </div>
+          )}
 
           <div className="space-y-1">
-            <div className="px-3 text-[0.65rem] font-bold text-text-muted uppercase tracking-widest mb-2">Sistema</div>
-            <NavItem active={activeView === 'reports'} onClick={() => setActiveView('reports')} icon={<BarChart3 size={18} />} label="Relatórios" />
-            <NavItem active={activeView === 'settings'} onClick={() => setActiveView('settings')} icon={<Settings size={18} />} label="Configurações" />
+            <div className="px-3 text-[0.65rem] font-bold text-text-muted uppercase tracking-widest mb-2">
+              Sistema
+            </div>
+            {!isBroker && (
+              <NavItem
+                active={activeView === 'reports'}
+                onClick={() => navigateTo('reports')}
+                icon={<BarChart3 size={18} />}
+                label="Relatórios & IRPF"
+              />
+            )}
+            <NavItem
+              active={activeView === 'settings'}
+              onClick={() => navigateTo('settings')}
+              icon={<Settings size={18} />}
+              label="Configurações"
+            />
+            <NavItem
+              active={false}
+              onClick={() => {
+                setIsSidebarOpen(false);
+                setShowPublic(true);
+              }}
+              icon={<Globe size={18} />}
+              label="Ver Site Público"
+            />
           </div>
         </nav>
 
         <div className="mt-auto pt-5 border-t border-sidebar-border">
-          <div className="flex items-center gap-3 px-3 mb-5">
-            <div className="w-8 h-8 rounded-full bg-surface3 flex items-center justify-center text-xs font-bold border border-border">
-              {user?.name.charAt(0)}
+          <div className="flex items-center gap-3 px-3 mb-4">
+            <div className="w-8 h-8 rounded-full bg-surface3 flex items-center justify-center text-xs font-bold border border-border uppercase">
+              {user?.name?.charAt(0) || 'U'}
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-xs font-bold truncate">{user?.name}</div>
@@ -325,6 +954,7 @@ export default function MichelleApp() {
             </div>
           </div>
           <button
+            type="button"
             onClick={handleLogout}
             className="w-full flex items-center gap-3 px-3 py-2.5 text-text-muted hover:text-danger hover:bg-danger/5 rounded-xl transition-all text-xs font-bold"
           >
@@ -336,16 +966,44 @@ export default function MichelleApp() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Topbar */}
-        <header className="h-16 border-b border-border/50 flex items-center justify-between px-8 bg-surface/50 backdrop-blur-xl z-20 shadow-sm">
-          <div className="flex items-center gap-4">
+        <header className="h-16 border-b border-border/50 flex items-center justify-between px-4 sm:px-8 bg-surface/50 backdrop-blur-xl z-20 shadow-sm">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(true)}
+              aria-label="Abrir menu"
+              className="p-2 rounded-xl text-text-muted hover:bg-surface2 md:hidden"
+            >
+              <Menu size={20} />
+            </button>
             <div className="text-xs font-medium text-text-muted flex items-center gap-2">
-              <Calendar size={14} /> {new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}
+              <Calendar size={14} />{' '}
+              {new Date().toLocaleDateString('pt-BR', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+              })}
             </div>
           </div>
-          <div className="flex items-center gap-4 relative">
-            <button 
+
+          <div className="flex items-center gap-2 relative">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? 'Alternar para modo claro' : 'Alternar para modo escuro'}
+              aria-label="Alternar tema"
+              className="p-2 hover:bg-surface2 rounded-xl transition-all text-text-muted hover:text-primary"
+            >
+              {isDark ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowNotifications(!showNotifications)}
-              className={`relative p-2 hover:bg-surface2 rounded-xl transition-all ${showNotifications ? 'bg-primary/10 text-primary' : 'text-text-muted'}`}
+              aria-label="Notificações"
+              className={`relative p-2 hover:bg-surface2 rounded-xl transition-all ${
+                showNotifications ? 'bg-primary/10 text-primary' : 'text-text-muted'
+              }`}
             >
               <Bell size={18} />
               {notifications.length > 0 && (
@@ -362,28 +1020,56 @@ export default function MichelleApp() {
                   className="absolute right-0 top-12 w-80 bg-surface border border-border rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.4)] z-[60] overflow-hidden"
                 >
                   <div className="p-4 border-b border-border bg-surface2 flex items-center justify-between">
-                    <span className="text-xs font-black uppercase tracking-widest text-primary">Notificações</span>
-                    <span className="text-[0.65rem] bg-danger/10 text-danger px-2 py-0.5 rounded-full font-bold">{notifications.length} Alertas</span>
+                    <span className="text-xs font-black uppercase tracking-widest text-primary">
+                      Notificações
+                    </span>
+                    <span className="text-[0.65rem] bg-danger/10 text-danger px-2 py-0.5 rounded-full font-bold">
+                      {notifications.length} Alertas
+                    </span>
                   </div>
                   <div className="max-h-[360px] overflow-y-auto custom-scrollbar">
                     {notifications.length === 0 ? (
-                      <div className="p-10 text-center text-text-muted text-xs italic">Nenhuma nova notificação</div>
+                      <div className="p-10 text-center text-text-muted text-xs italic">
+                        Nenhuma nova notificação
+                      </div>
                     ) : (
-                      notifications.map((n: any) => (
-                        <div key={n.id} className="p-4 border-b border-border hover:bg-surface2 transition-all cursor-pointer group">
+                      notifications.map(n => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveView(n.targetView);
+                            setShowNotifications(false);
+                          }}
+                          className="w-full text-left p-4 border-b border-border hover:bg-surface2 transition-all cursor-pointer group"
+                        >
                           <div className="flex gap-3">
-                            <div className={`mt-1 w-2 h-2 rounded-full shrink-0 ${n.type === 'atrasado' ? 'bg-danger' : 'bg-primary'}`} />
+                            <div
+                              className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                                n.type === 'atrasado' ? 'bg-danger' : 'bg-primary'
+                              }`}
+                            />
                             <div>
-                              <div className="text-[0.7rem] font-bold uppercase tracking-wide group-hover:text-primary transition-colors">{n.title}</div>
-                              <div className="text-[0.75rem] text-text-muted mt-1 leading-relaxed">{n.detail}</div>
+                              <div className="text-[0.7rem] font-bold uppercase tracking-wide group-hover:text-primary transition-colors">
+                                {n.title}
+                              </div>
+                              <div className="text-[0.75rem] text-text-muted mt-1 leading-relaxed">
+                                {n.detail}
+                              </div>
                             </div>
                           </div>
-                        </div>
+                        </button>
                       ))
                     )}
                   </div>
                   <div className="p-3 bg-surface2 text-center">
-                    <button onClick={() => setShowNotifications(false)} className="text-[0.65rem] font-bold text-text-muted hover:text-primary uppercase tracking-widest">Fechar Painel</button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNotifications(false)}
+                      className="text-[0.65rem] font-bold text-text-muted hover:text-primary uppercase tracking-widest"
+                    >
+                      Fechar Painel
+                    </button>
                   </div>
                 </motion.div>
               )}
@@ -392,14 +1078,14 @@ export default function MichelleApp() {
         </header>
 
         {/* View Content */}
-        <div className="flex-1 overflow-y-auto p-8 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-8 custom-scrollbar">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeView}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.2 }}
+              transition={{ duration: 0.18 }}
             >
               {activeView === 'dashboard' && (
                 <DashboardView
@@ -412,7 +1098,17 @@ export default function MichelleApp() {
                   onNewTenant={() => setActiveView('tenants')}
                 />
               )}
-              {activeView === 'owners' && (
+              {activeView === 'leads' && (
+                <LeadsView
+                  leads={leads}
+                  properties={properties}
+                  canDelete={canDeleteRecords}
+                  onAdd={handleAddLead}
+                  onUpdate={handleUpdateLead}
+                  onDelete={handleDeleteLead}
+                />
+              )}
+              {activeView === 'owners' && !isBroker && (
                 <OwnersView
                   owners={owners}
                   onAdd={handleAddOwner}
@@ -434,24 +1130,31 @@ export default function MichelleApp() {
                 <PropertiesView
                   properties={properties}
                   owners={owners}
+                  canDelete={canDeleteRecords}
                   onAdd={handleAddProperty}
                   onUpdate={handleUpdateProperty}
                   onDelete={handleDeleteProperty}
                 />
               )}
-              {activeView === 'contracts' && (
+              {activeView === 'contracts' && !isBroker && (
                 <ContractsView
                   contracts={contracts}
                   owners={owners}
                   tenants={tenants}
                   properties={properties}
+                  inspections={inspections}
+                  settings={settings}
+                  canDelete={canDeleteRecords}
                   onAdd={handleAddContract}
                   onUpdate={handleUpdateContract}
                   onDelete={handleDeleteContract}
                   onEndContract={handleEndContract}
+                  onUpdateProperty={handleUpdateProperty}
+                  onAddInspection={handleAddInspection}
+                  onDeleteInspection={handleDeleteInspection}
                 />
               )}
-              {activeView === 'financial' && (
+              {activeView === 'financial' && !isBroker && (
                 <FinancialView
                   contracts={contracts}
                   payments={payments}
@@ -465,7 +1168,7 @@ export default function MichelleApp() {
                   onDeleteReceipt={handleDeleteReceipt}
                 />
               )}
-              {activeView === 'receipts' && (
+              {activeView === 'receipts' && !isBroker && (
                 <ReceiptsView
                   receipts={receipts}
                   tenants={tenants}
@@ -477,31 +1180,45 @@ export default function MichelleApp() {
                   onDelete={handleDeleteReceipt}
                 />
               )}
-              {activeView === 'reports' && (
+              {activeView === 'reports' && !isBroker && (
                 <ReportsView
                   contracts={contracts}
                   payments={payments}
                   tenants={tenants}
                   owners={owners}
                   properties={properties}
+                  settings={settings}
                 />
               )}
               {activeView === 'settings' && (
                 <SettingsView
                   adminUsers={adminUsers}
+                  currentUser={user}
                   settings={settings}
+                  canManageAdmins={isAdmin}
+                  backupPayload={
+                    !isBroker
+                      ? {
+                          settings,
+                          owners,
+                          properties,
+                          tenants,
+                          contracts,
+                          payments,
+                          receipts,
+                          leads,
+                          inspections,
+                        }
+                      : undefined
+                  }
                   onUpdateSettings={setSettings}
-                  onAddUser={(u) => setAdminUsers(p => [...p, u as AdminUser])}
-                  onDeleteUser={(id) => setAdminUsers(p => p.filter(u => u.id !== id))}
+                  onAddUser={handleAddAdminUser}
+                  onUpdateUser={handleUpdateAdminUser}
+                  onDeleteUser={handleDeleteAdminUser}
                   onSaveSettings={async () => {
-                    try {
-                      const saved = await db.settings.upsert(settings);
-                      setSettings(saved);
-                      localStorage.setItem('michelle_settings', JSON.stringify(saved));
-                    } catch (err) {
-                      console.error('Erro ao salvar configurações:', err);
-                      throw err;
-                    }
+                    const saved = await db.settings.upsert(settings);
+                    setSettings(saved);
+                    localStorage.setItem('michelle_settings', JSON.stringify(saved));
                   }}
                 />
               )}
@@ -516,19 +1233,47 @@ export default function MichelleApp() {
 function ViewLoading() {
   return (
     <div className="flex items-center justify-center p-20">
-      <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin" />
+      <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
     </div>
   );
 }
 
-function NavItem({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) {
+function NavItem({
+  active,
+  onClick,
+  icon,
+  label,
+  badge,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  badge?: number;
+}) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-xs font-bold ${active ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'text-text-muted hover:text-text hover:bg-surface2'}`}
+      className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl transition-all text-xs font-bold ${
+        active
+          ? 'bg-primary text-white shadow-lg shadow-primary/20'
+          : 'text-text-muted hover:text-text hover:bg-surface2'
+      }`}
     >
-      {icon}
-      {label}
+      <span className="flex items-center gap-3">
+        {icon}
+        {label}
+      </span>
+      {badge !== undefined && badge > 0 && (
+        <span
+          className={`px-2 py-0.5 rounded-full text-[0.62rem] font-black ${
+            active ? 'bg-white text-primary' : 'bg-primary/20 text-primary'
+          }`}
+        >
+          {badge}
+        </span>
+      )}
     </button>
   );
 }
