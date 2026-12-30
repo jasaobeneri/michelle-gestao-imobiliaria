@@ -11,8 +11,10 @@ import {
   MessageCircle,
   DollarSign,
   ArrowRight,
+  Eye,
 } from 'lucide-react';
 import { Receipt, Tenant, Owner, Property, AppSettings } from '@/lib/types';
+import { Modal } from './ui/Shared';
 import { formatPhone, escapeHtml, formatDateBR, formatWhatsAppNumber } from '@/lib/utils';
 
 export default function ReceiptsView({
@@ -37,6 +39,7 @@ export default function ReceiptsView({
   const [filterType, setFilterType] = useState<'Todos' | 'Inquilino' | 'Proprietário'>('Todos');
   const [filterComp, setFilterComp] = useState('');
   const [showConfirmDelete, setShowConfirmDelete] = useState<string | null>(null);
+  const [viewingReceipt, setViewingReceipt] = useState<Receipt | null>(null);
 
   // Exibe os recibos baixados (exclui eventuais rascunhos legados marcados como 'Pendente')
   const baixadosReceipts = useMemo(
@@ -542,7 +545,11 @@ export default function ReceiptsView({
                 </tr>
               )}
               {filteredReceipts.map(receipt => (
-                <tr key={receipt.id} className="hover:bg-surface2 transition-colors group/row">
+                <tr
+                  key={receipt.id}
+                  onClick={() => setViewingReceipt(receipt)}
+                  className="hover:bg-surface2 transition-colors group/row cursor-pointer"
+                >
                   <td className="px-6 py-4 border-b border-border group-hover/row:bg-surface2 transition-colors">
                     <div className="text-sm font-semibold">#{receipt.number}</div>
                     <div className="text-[0.7rem] text-text-muted">
@@ -584,8 +591,19 @@ export default function ReceiptsView({
                   <td className="px-6 py-4 text-sm font-bold text-primary group-hover/row:bg-surface2 transition-colors border-b border-border">
                     R$ {receipt.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </td>
-                  <td className="sticky right-0 px-6 py-4 bg-surface z-10 border-l border-b border-border shadow-[-4px_0_10px_rgba(0,0,0,0.05)] group-hover/row:bg-surface2 transition-colors">
+                  <td
+                    onClick={e => e.stopPropagation()}
+                    className="sticky right-0 px-6 py-4 bg-surface z-10 border-l border-b border-border shadow-[-4px_0_10px_rgba(0,0,0,0.05)] group-hover/row:bg-surface2 transition-colors"
+                  >
                     <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setViewingReceipt(receipt)}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 bg-primary/10 border border-primary/30 rounded-lg text-primary hover:bg-primary hover:text-white text-[0.65rem] font-bold transition-all"
+                        title="Visualizar recibo gerado"
+                      >
+                        <Eye size={13} /> Ver Recibo
+                      </button>
                       <a
                         href={buildReceiptWhatsAppUrl(receipt)}
                         target="_blank"
@@ -619,6 +637,78 @@ export default function ReceiptsView({
           </table>
         </div>
       </div>
+
+      {viewingReceipt && (
+        <Modal
+          title={`Recibo Gerado — Nº ${viewingReceipt.number}`}
+          onClose={() => setViewingReceipt(null)}
+          footer={
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[0.65rem] font-bold uppercase tracking-wider text-text-muted">
+                  Valor Total Pago
+                </div>
+                <div className="text-2xl font-black text-success">
+                  R$ {viewingReceipt.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setViewingReceipt(null)}
+                  className="px-4 py-2.5 bg-surface border border-border rounded-xl text-xs sm:text-sm font-bold text-text-soft hover:border-primary/50"
+                >
+                  Fechar
+                </button>
+                <a
+                  href={buildReceiptWhatsAppUrl(viewingReceipt)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2.5 bg-success/15 border border-success/35 text-success rounded-xl text-xs sm:text-sm font-bold hover:bg-success hover:text-white transition-all flex items-center gap-2"
+                >
+                  <MessageCircle size={15} /> Enviar no WhatsApp
+                </a>
+                <button
+                  type="button"
+                  onClick={() => printReceipt(viewingReceipt)}
+                  className="px-5 py-2.5 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl text-xs sm:text-sm font-bold shadow-md shadow-primary/20 hover:opacity-95 transition-all flex items-center gap-2"
+                >
+                  <Printer size={15} /> Imprimir / Salvar PDF
+                </button>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3.5 bg-surface2 border border-border rounded-xl">
+                <div className="text-[0.65rem] font-bold uppercase text-text-muted">Pagador</div>
+                <div className="text-sm font-bold mt-0.5">{viewingReceipt.payer}</div>
+              </div>
+              <div className="p-3.5 bg-surface2 border border-border rounded-xl">
+                <div className="text-[0.65rem] font-bold uppercase text-text-muted">Recebedor</div>
+                <div className="text-sm font-bold mt-0.5">{viewingReceipt.receiver}</div>
+              </div>
+            </div>
+            {viewingReceipt.propertyAddress && (
+              <div className="p-3.5 bg-surface2 border border-border rounded-xl">
+                <div className="text-[0.65rem] font-bold uppercase text-text-muted">Imóvel</div>
+                <div className="text-sm font-semibold mt-0.5">{viewingReceipt.propertyAddress}</div>
+              </div>
+            )}
+            {viewingReceipt.description && (
+              <div className="p-4 bg-surface2 border border-border rounded-2xl">
+                <div className="text-[0.65rem] font-bold uppercase text-primary mb-2">
+                  Detalhamento Salvo no Recibo
+                </div>
+                <pre className="text-xs sm:text-sm text-text-soft whitespace-pre-wrap font-sans leading-relaxed">
+                  {viewingReceipt.description}
+                </pre>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {showConfirmDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">

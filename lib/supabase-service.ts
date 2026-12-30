@@ -408,12 +408,29 @@ export const db = {
           boleto_details,
           ...legacyPayload
         } = snake;
-        if (payment.boletoDetails !== undefined || payment.observations !== undefined) {
-          legacyPayload.observations = embedBoletoMetaInObservations(
-            cleanPaymentObservations(payment.observations),
-            payment.boletoDetails
-          );
-        }
+        const { data: currentRow } = await client
+          .from('payments')
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+        const currentHydrated = currentRow
+          ? hydratePaymentRecord(toCamel(currentRow) as Payment)
+          : undefined;
+
+        const effectiveBoleto =
+          payment.boletoDetails !== undefined
+            ? payment.boletoDetails
+            : currentHydrated?.boletoDetails;
+        const effectiveObs =
+          payment.observations !== undefined
+            ? cleanPaymentObservations(payment.observations)
+            : currentHydrated?.observations || '';
+
+        legacyPayload.observations = embedBoletoMetaInObservations(
+          effectiveObs,
+          effectiveBoleto
+        );
+
         const retry = await client
           .from('payments')
           .update(legacyPayload)
@@ -423,9 +440,10 @@ export const db = {
         if (retry.error) throw retry.error;
         return hydratePaymentRecord({
           ...(toCamel(retry.data) as Payment),
-          maintenanceDeductions: payment.maintenanceDeductions,
-          maintenanceTotal: payment.maintenanceTotal,
-          boletoDetails: payment.boletoDetails,
+          maintenanceDeductions:
+            payment.maintenanceDeductions ?? currentHydrated?.maintenanceDeductions,
+          maintenanceTotal: payment.maintenanceTotal ?? currentHydrated?.maintenanceTotal,
+          boletoDetails: effectiveBoleto,
         });
       }
       throw error;

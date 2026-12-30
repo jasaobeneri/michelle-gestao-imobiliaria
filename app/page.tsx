@@ -1416,6 +1416,7 @@ export default function MichelleApp() {
                   onPaymentUpdate={handlePaymentUpdate}
                   onEnsureContract={handleEnsureContractForTenant}
                   onAddReceipt={handleAddReceipt}
+                  onUpdateReceipt={handleUpdateReceipt}
                   onDeleteReceipt={handleDeleteReceipt}
                 />
               )}

@@ -2,7 +2,8 @@ import { BoletoDetails, Payment, Property } from './types';
 
 const PROPERTY_META_REGEX = /\n?\[MetaImovel:\s*(\{[^\n]*\})\]/gi;
 const LEGACY_CODE_TAG_REGEX = /\[Código\s+([^\]]+)\]\s*/gi;
-const PAYMENT_BOLETO_META_REGEX = /\n?\[MetaBoleto:\s*(\{[^\n]*\})\]/gi;
+const PAYMENT_BOLETO_META_REGEX = /\n?\[MetaBoleto:\s*(\{[\s\S]*?\})\]/gi;
+const PAYMENT_COBRANCA_B64_REGEX = /\n?\[MetaCobrancaB64:([A-Za-z0-9+/=]+)\]/gi;
 
 export interface PropertyFallbackMeta {
   code?: string;
@@ -94,12 +95,36 @@ export function hydratePropertyRecord(prop: Property, stripInternalFields = fals
 }
 
 /**
- * Helpers para embutir/hidratar dados do Boleto emitido dentro de Payment
+ * Helpers para embutir/hidratar dados da Cobrança emitida dentro de Payment
  * caso a coluna JSONB boleto_details ainda não tenha sido criada no banco.
  */
+function encodeUtf8Base64(str: string): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(str, 'utf-8').toString('base64');
+  }
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  bytes.forEach(b => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary);
+}
+
+function decodeUtf8Base64(b64: string): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(b64, 'base64').toString('utf-8');
+  }
+  const binary = atob(b64);
+  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
 export function cleanPaymentObservations(observations?: string | null): string {
   if (!observations) return '';
-  return observations.replace(PAYMENT_BOLETO_META_REGEX, '').trim();
+  return observations
+    .replace(PAYMENT_COBRANCA_B64_REGEX, '')
+    .replace(PAYMENT_BOLETO_META_REGEX, '')
+    .trim();
 }
 
 export function embedBoletoMetaInObservations(
@@ -108,7 +133,8 @@ export function embedBoletoMetaInObservations(
 ): string {
   const clean = cleanPaymentObservations(observations);
   if (!boleto) return clean;
-  const tag = `[MetaBoleto: ${JSON.stringify(boleto)}]`;
+  const encoded = encodeUtf8Base64(JSON.stringify(boleto));
+  const tag = `[MetaCobrancaB64:${encoded}]`;
   return clean ? `${clean}\n${tag}` : tag;
 }
 
@@ -117,7 +143,21 @@ export function hydratePaymentRecord(payment: Payment): Payment {
   let parsedBoleto: BoletoDetails | undefined = payment.boletoDetails;
 
   if (!parsedBoleto) {
-    const matches = Array.from(rawObs.matchAll(/\n?\[MetaBoleto:\s*(\{[^\n]*\})\]/gi));
+    const b64Matches = Array.from(
+      rawObs.matchAll(/\n?\[MetaCobrancaB64:([A-Za-z0-9+/=]+)\]/gi)
+    );
+    if (b64Matches.length > 0) {
+      try {
+        const jsonStr = decodeUtf8Base64(b64Matches[b64Matches.length - 1][1]);
+        parsedBoleto = JSON.parse(jsonStr);
+      } catch {
+        parsedBoleto = undefined;
+      }
+    }
+  }
+
+  if (!parsedBoleto) {
+    const matches = Array.from(rawObs.matchAll(/\n?\[MetaBoleto:\s*(\{[\s\S]*?\})\]/gi));
     if (matches.length > 0) {
       try {
         parsedBoleto = JSON.parse(matches[matches.length - 1][1]);

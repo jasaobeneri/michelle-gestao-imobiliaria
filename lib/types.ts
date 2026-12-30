@@ -121,6 +121,34 @@ export type MaintenanceDeduction = {
   value: number;
 };
 
+export type TenantChargeSnapshot = {
+  generatedAt: string;
+  dueDate: string;
+  baseValue: number;
+  condominio?: number;
+  iptu?: number;
+  iptuInstallment?: string;
+  agua?: number;
+  luz?: number;
+  internet?: number;
+  outros?: number;
+  multa?: number;
+  lateMonths?: number;
+  applyPenalty?: boolean;
+  barcodeOrPix?: string;
+  notes?: string;
+  totalValue: number;
+};
+
+export type OwnerChargeSnapshot = {
+  generatedAt: string;
+  dueDate: string;
+  baseValue: number;
+  barcodeOrPix?: string;
+  notes?: string;
+  totalValue: number;
+};
+
 export type BoletoDetails = {
   generatedAt: string;
   targetType: 'Inquilino' | 'Proprietário';
@@ -139,6 +167,8 @@ export type BoletoDetails = {
   barcodeOrPix?: string;
   notes?: string;
   totalValue: number;
+  tenantCharge?: TenantChargeSnapshot;
+  ownerCharge?: OwnerChargeSnapshot;
 };
 
 export type Payment = {
