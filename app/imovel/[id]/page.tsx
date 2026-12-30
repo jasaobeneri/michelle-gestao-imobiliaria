@@ -6,11 +6,12 @@ import { hydratePropertyRecord } from '@/lib/property-meta';
 
 const DEFAULT_SETTINGS: AppSettings = {
   name: 'Michelle Machado',
-  cnpj: '',
+  cnpj: '922.419.050-20',
   creci: '58340 F',
   phone: '(53) 99165-1608',
   email: 'michellecorretoradeimoveis@gmail.com',
   logo: '',
+  pixKey: '922.419.050-20',
   darkMode: true,
 };
 

@@ -1,9 +1,10 @@
-import { BoletoDetails, Payment, Property } from './types';
+import { BoletoDetails, Owner, OwnerRepassCharges, Payment, Property } from './types';
 
 const PROPERTY_META_REGEX = /\n?\[MetaImovel:\s*(\{[^\n]*\})\]/gi;
 const LEGACY_CODE_TAG_REGEX = /\[Código\s+([^\]]+)\]\s*/gi;
 const PAYMENT_BOLETO_META_REGEX = /\n?\[MetaBoleto:\s*(\{[\s\S]*?\})\]/gi;
 const PAYMENT_COBRANCA_B64_REGEX = /\n?\[MetaCobrancaB64:([A-Za-z0-9+/=]+)\]/gi;
+const OWNER_META_B64_REGEX = /\n?\[MetaOwnerB64:([A-Za-z0-9+/=]+)\]/gi;
 
 export interface PropertyFallbackMeta {
   code?: string;
@@ -171,5 +172,60 @@ export function hydratePaymentRecord(payment: Payment): Payment {
     ...payment,
     boletoDetails: parsedBoleto,
     observations: cleanPaymentObservations(rawObs),
+  };
+}
+
+export interface OwnerFallbackMeta {
+  isFreeFromContractFee?: boolean;
+  repassCharges?: OwnerRepassCharges;
+}
+
+export function cleanOwnerObservations(observations?: string | null): string {
+  if (!observations) return '';
+  return observations.replace(OWNER_META_B64_REGEX, '').trim();
+}
+
+export function embedOwnerMetaInObservations(
+  observations: string | undefined | null,
+  meta?: OwnerFallbackMeta | null
+): string {
+  const clean = cleanOwnerObservations(observations);
+  if (!meta) return clean;
+  const hasAnyRepass =
+    meta.repassCharges && Object.values(meta.repassCharges).some(Boolean);
+  if (!meta.isFreeFromContractFee && !hasAnyRepass) {
+    return clean;
+  }
+  const payload: OwnerFallbackMeta = {
+    isFreeFromContractFee: Boolean(meta.isFreeFromContractFee),
+    repassCharges: meta.repassCharges,
+  };
+  const encoded = encodeUtf8Base64(JSON.stringify(payload));
+  const tag = `[MetaOwnerB64:${encoded}]`;
+  return clean ? `${clean}\n${tag}` : tag;
+}
+
+export function hydrateOwnerRecord(owner: Owner): Owner {
+  const rawObs = owner.observations || '';
+  let parsedMeta: OwnerFallbackMeta | undefined;
+
+  const b64Matches = Array.from(rawObs.matchAll(/\n?\[MetaOwnerB64:([A-Za-z0-9+/=]+)\]/gi));
+  if (b64Matches.length > 0) {
+    try {
+      const jsonStr = decodeUtf8Base64(b64Matches[b64Matches.length - 1][1]);
+      parsedMeta = JSON.parse(jsonStr);
+    } catch {
+      parsedMeta = undefined;
+    }
+  }
+
+  return {
+    ...owner,
+    isFreeFromContractFee:
+      owner.isFreeFromContractFee !== undefined
+        ? Boolean(owner.isFreeFromContractFee)
+        : Boolean(parsedMeta?.isFreeFromContractFee),
+    repassCharges: owner.repassCharges ?? parsedMeta?.repassCharges ?? {},
+    observations: cleanOwnerObservations(rawObs),
   };
 }

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { addMonths, format, parseISO } from 'date-fns';
 import { Tenant, Property, Owner } from '@/lib/types';
-import { Modal, FormField } from './ui/Shared';
+import { Modal, FormField, CurrencyField } from './ui/Shared';
 import { calculateFinancials } from '@/lib/financialUtils';
 import {
   formatCpfCnpj,
@@ -80,6 +80,8 @@ export default function TenantsView({
   });
 
   const watchGuaranteeType = watch('guaranteeType');
+  const watchIncome = watch('income');
+  const watchGuaranteeValue = watch('guaranteeValue');
   const formStartDate = watch('startDate');
   const formEndDate = watch('endDate');
 
@@ -536,11 +538,11 @@ export default function TenantsView({
                 error={errors.profession?.message}
                 {...register('profession')}
               />
-              <FormField
+              <CurrencyField
                 label="Renda Mensal"
-                type="number"
+                value={watchIncome}
+                onValueChange={val => setValue('income', val, { shouldValidate: true })}
                 error={errors.income?.message}
-                {...register('income')}
               />
 
               <div className="flex flex-col gap-1.5 h-full">
@@ -606,11 +608,11 @@ export default function TenantsView({
                   <div className="text-[0.65rem] font-black text-primary uppercase tracking-widest mb-2">
                     Detalhes da Caução
                   </div>
-                  <FormField
+                  <CurrencyField
                     label="Valor da Caução (R$)"
-                    type="number"
+                    value={watchGuaranteeValue}
+                    onValueChange={val => setValue('guaranteeValue', val, { shouldValidate: true })}
                     error={errors.guaranteeValue?.message}
-                    {...register('guaranteeValue')}
                   />
                 </div>
               )}
@@ -663,21 +665,6 @@ export default function TenantsView({
                 error={errors.endDate?.message}
                 {...register('endDate')}
               />
-
-              <div className="md:col-span-2 flex items-center gap-2 px-1 py-1">
-                <input
-                  type="checkbox"
-                  id="isFreeFromContractFee"
-                  {...register('isFreeFromContractFee')}
-                  className="w-4 h-4 rounded border-border accent-primary cursor-pointer"
-                />
-                <label
-                  htmlFor="isFreeFromContractFee"
-                  className="text-[0.72rem] font-bold text-text-soft uppercase tracking-wider cursor-pointer"
-                >
-                  Isento de Taxa de Contrato
-                </label>
-              </div>
 
               <div className="md:col-span-2">
                 <FormField

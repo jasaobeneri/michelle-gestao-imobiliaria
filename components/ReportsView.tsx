@@ -86,7 +86,7 @@ export default function ReportsView({
         const grossRent = p.value;
         const adminFee = (grossRent * (owner?.commission ?? 10)) / 100;
         let contractFee = 0;
-        if (contract.startDate && owner?.contractFee && !tenant?.isFreeFromContractFee) {
+        if (contract.startDate && owner?.contractFee && !owner?.isFreeFromContractFee) {
           const startComp = contract.startDate.slice(0, 7);
           const compDate = new Date(p.competence + '-01T12:00:00');
           const startDate = new Date(startComp + '-01T12:00:00');

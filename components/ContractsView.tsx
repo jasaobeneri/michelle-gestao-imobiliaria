@@ -316,9 +316,7 @@ A locação terá prazo determinado de ${totalMonths} meses, iniciando-se em ${f
 CLÁUSULA 3ª — DO ALUGUEL, ENCARGOS E REAJUSTE
 O aluguel mensal convencionado é de R$ ${contract.monthlyValue.toLocaleString('pt-BR', {
       minimumFractionDigits: 2,
-    })}, devendo ser pago pontualmente até o dia ${
-      contract.dueDay
-    } de cada mês subsequente ao vencido, diretamente à Corretora de Imóveis ${agencyName} (CRECI ${agencyCreci}).
+    })}, devendo ser pago pontualmente até o 5º (quinto) dia útil de cada mês subsequente ao vencido (não se considerando o sábado como dia útil e prorrogando-se em caso de feriado), diretamente à Corretora de Imóveis ${agencyName} (CRECI ${agencyCreci}).
 § 1º — Além do aluguel, caberá ao(à) LOCATÁRIO(A) o pagamento pontual do consumo de energia elétrica, água/esgoto, IPTU${
       property?.iptuValue ? ` (estimado em R$ ${property.iptuValue.toLocaleString('pt-BR')})` : ''
     }${

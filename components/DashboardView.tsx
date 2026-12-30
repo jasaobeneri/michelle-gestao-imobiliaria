@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Owner, Tenant, Property, Contract, Payment } from '@/lib/types';
 import { StatCard, Panel } from './ui/Shared';
+import { getFifthBusinessDay } from '@/lib/utils';
 
 export default function DashboardView({
   owners,
@@ -92,7 +93,12 @@ export default function DashboardView({
       const monthlyAdminFee = rent * adminFeeRate;
 
       let contractFee = 0;
-      if (c.startDate && c.startDate.slice(0, 7) === currentMonth && owner?.contractFee) {
+      if (
+        c.startDate &&
+        c.startDate.slice(0, 7) === currentMonth &&
+        owner?.contractFee &&
+        !owner?.isFreeFromContractFee
+      ) {
         const totalFee = (rent * owner.contractFee) / 100;
         contractFee = owner.splitContractFee ? totalFee / 2 : totalFee;
       }
@@ -112,19 +118,22 @@ export default function DashboardView({
     const dueCompetence = `${prevMonthDate.getFullYear()}-${String(
       prevMonthDate.getMonth() + 1
     ).padStart(2, '0')}`;
-    const dueDateThisMonth = (dueDay = 10) => {
-      const maxD = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-      const d = Math.min(Math.max(dueDay, 1), maxD);
-      return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
-        d
-      ).padStart(2, '0')}`;
-    };
+    const fifthBusinessDueStr = getFifthBusinessDay(
+      today.getFullYear(),
+      today.getMonth() + 1
+    );
 
     let autoOverdueCount = 0;
     let autoOverdueValue = 0;
     for (const c of activeContracts) {
       if (c.startDate.slice(0, 7) > dueCompetence) continue;
-      const dueStr = dueDateThisMonth(c.dueDay);
+      const existingCompPayment = payments.find(
+        p => p.contractId === c.id && p.competence === dueCompetence
+      );
+      const dueStr =
+        existingCompPayment?.boletoDetails?.tenantCharge?.dueDate ||
+        existingCompPayment?.dueDate ||
+        fifthBusinessDueStr;
       if (todayStr > dueStr && !overdueContractIds.has(`${c.id}:${dueCompetence}`)) {
         const hasPaid = payments.some(
           p =>
@@ -171,7 +180,7 @@ export default function DashboardView({
       const adminFee = (rentBase * (owner?.commission ?? 10)) / 100;
 
       let contractFee = 0;
-      if (contract.startDate && owner?.contractFee) {
+      if (contract.startDate && owner?.contractFee && !owner?.isFreeFromContractFee) {
         const startComp = contract.startDate.slice(0, 7);
         const compDate = new Date(p.competence + '-01T12:00:00');
         const startDate = new Date(startComp + '-01T12:00:00');

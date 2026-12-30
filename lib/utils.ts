@@ -197,6 +197,111 @@ export function getNextOwnerCode(owners: { code?: string | null }[]): string {
   return String(maxNum + 1).padStart(3, '0');
 }
 
+export const DEFAULT_BROKER_PIX_KEY = '922.419.050-20';
+
+/**
+ * Calcula o domingo de Páscoa para um dado ano (algoritmo de Meeus/Jones/Butcher).
+ */
+function getEasterMonthDay(year: number): { month: number; day: number } {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return { month, day };
+}
+
+/**
+ * Retorna conjunto de feriados (formato 'YYYY-MM-DD') para o ano informado:
+ * feriados nacionais fixos, móveis (Carnaval seg/ter, Sexta-feira Santa, Corpus Christi)
+ * e feriados estaduais/municipais de Rio Grande - RS (02/02, 29/06, 20/09).
+ */
+export function getHolidaysForYear(year: number): Set<string> {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fixed = [
+    `${year}-01-01`, // Confraternização Universal
+    `${year}-02-02`, // Nossa Senhora dos Navegantes (Rio Grande/RS)
+    `${year}-04-21`, // Tiradentes
+    `${year}-05-01`, // Dia do Trabalho
+    `${year}-06-29`, // São Pedro (Rio Grande/RS)
+    `${year}-09-07`, // Independência do Brasil
+    `${year}-09-20`, // Revolução Farroupilha (RS)
+    `${year}-10-12`, // Nossa Senhora Aparecida
+    `${year}-11-02`, // Finados
+    `${year}-11-15`, // Proclamação da República
+    `${year}-11-20`, // Consciência Negra
+    `${year}-12-25`, // Natal
+  ];
+
+  const holidays = new Set<string>(fixed);
+  const easter = getEasterMonthDay(year);
+  const easterUtc = Date.UTC(year, easter.month - 1, easter.day);
+  const movableOffsets = [-48, -47, -2, 60]; // Seg/Ter Carnaval, Sexta-feira Santa, Corpus Christi
+
+  for (const offset of movableOffsets) {
+    const dt = new Date(easterUtc + offset * 86400000);
+    holidays.add(
+      `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`
+    );
+  }
+
+  return holidays;
+}
+
+/**
+ * Calcula o N-ésimo dia útil de um mês (padrão: 5º dia útil),
+ * desconsiderando sábados, domingos e feriados.
+ * Exemplo: Janeiro de 2027 -> '2027-01-08' (01/01 feriado, 02 sáb, 03 dom, 04..08 = 5º dia útil).
+ */
+export function getFifthBusinessDay(year: number, month1To12: number, nth = 5): string {
+  const holidays = getHolidaysForYear(year);
+  const daysInMonth = new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  let businessCount = 0;
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dt = new Date(Date.UTC(year, month1To12 - 1, day));
+    const dow = dt.getUTCDay(); // 0 = Domingo, 6 = Sábado
+    if (dow === 0 || dow === 6) continue;
+    const iso = `${year}-${pad(month1To12)}-${pad(day)}`;
+    if (holidays.has(iso)) continue;
+    businessCount++;
+    if (businessCount === nth) {
+      return iso;
+    }
+  }
+
+  return `${year}-${pad(month1To12)}-${pad(Math.min(10, daysInMonth))}`;
+}
+
+/**
+ * Retorna a data de vencimento padrão (5º dia útil do mês subsequente) para uma competência 'YYYY-MM'.
+ * Exemplo: competência '2026-12' -> vencimento em janeiro/2027 -> '2027-01-08'.
+ */
+export function getTenantDueDateForCompetence(comp: string): string {
+  const [year, month] = comp.split('-').map(Number);
+  if (!year || !month) {
+    const now = new Date();
+    return getFifthBusinessDay(now.getFullYear(), now.getMonth() + 1);
+  }
+  let nextMonth = month + 1;
+  let nextYear = year;
+  if (nextMonth > 12) {
+    nextMonth = 1;
+    nextYear += 1;
+  }
+  return getFifthBusinessDay(nextYear, nextMonth);
+}
+
 /**
  * Gera o próximo código interno do imóvel para o proprietário selecionado (ex: "026.01", "026.02").
  */

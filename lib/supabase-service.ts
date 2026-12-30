@@ -6,6 +6,9 @@ import {
   cleanPaymentObservations,
   embedBoletoMetaInObservations,
   hydratePaymentRecord,
+  cleanOwnerObservations,
+  embedOwnerMetaInObservations,
+  hydrateOwnerRecord,
 } from './property-meta';
 import {
   Owner,
@@ -93,26 +96,97 @@ export const db = {
     async getAll() {
       const { data, error } = await getClient().from('owners').select('*').order('name');
       if (error) throw error;
-      return toCamel(data ?? []) as Owner[];
+      return ((toCamel(data ?? []) as Owner[]) || []).map(hydrateOwnerRecord);
     },
     async create(owner: Omit<Owner, 'id'>) {
-      const { data, error } = await getClient()
-        .from('owners')
-        .insert(toSnake(owner))
-        .select()
-        .maybeSingle();
-      if (error) throw error;
-      return toCamel(data) as Owner;
+      const client = getClient();
+      const cleanedObs = cleanOwnerObservations(owner.observations);
+      const snake = toSnake({ ...owner, observations: cleanedObs });
+      const { data, error } = await client.from('owners').insert(snake).select().maybeSingle();
+      if (!error) return hydrateOwnerRecord(toCamel(data) as Owner);
+
+      if (isMissingTableOrColumnError(error)) {
+        const {
+          is_free_from_contract_fee,
+          repass_charges,
+          ...legacyPayload
+        } = snake;
+        legacyPayload.observations = embedOwnerMetaInObservations(cleanedObs, {
+          isFreeFromContractFee: owner.isFreeFromContractFee,
+          repassCharges: owner.repassCharges,
+        });
+        const retry = await client.from('owners').insert(legacyPayload).select().maybeSingle();
+        if (retry.error) throw retry.error;
+        return hydrateOwnerRecord({
+          ...(toCamel(retry.data) as Owner),
+          isFreeFromContractFee: owner.isFreeFromContractFee,
+          repassCharges: owner.repassCharges,
+        });
+      }
+      throw error;
     },
     async update(id: string, owner: Partial<Owner>) {
-      const { data, error } = await getClient()
+      const client = getClient();
+      const nextPayload =
+        owner.observations !== undefined
+          ? { ...owner, observations: cleanOwnerObservations(owner.observations) }
+          : owner;
+      const snake = toSnake(nextPayload);
+      const { data, error } = await client
         .from('owners')
-        .update(toSnake(owner))
+        .update(snake)
         .eq('id', id)
         .select()
         .maybeSingle();
-      if (error) throw error;
-      return toCamel(data) as Owner;
+      if (!error) return hydrateOwnerRecord(toCamel(data) as Owner);
+
+      if (isMissingTableOrColumnError(error)) {
+        const {
+          is_free_from_contract_fee,
+          repass_charges,
+          ...legacyPayload
+        } = snake;
+        const { data: currentRow } = await client
+          .from('owners')
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+        const currentHydrated = currentRow
+          ? hydrateOwnerRecord(toCamel(currentRow) as Owner)
+          : undefined;
+
+        const effectiveFree =
+          owner.isFreeFromContractFee !== undefined
+            ? owner.isFreeFromContractFee
+            : currentHydrated?.isFreeFromContractFee;
+        const effectiveRepass =
+          owner.repassCharges !== undefined
+            ? owner.repassCharges
+            : currentHydrated?.repassCharges;
+        const effectiveObs =
+          owner.observations !== undefined
+            ? cleanOwnerObservations(owner.observations)
+            : currentHydrated?.observations || '';
+
+        legacyPayload.observations = embedOwnerMetaInObservations(effectiveObs, {
+          isFreeFromContractFee: effectiveFree,
+          repassCharges: effectiveRepass,
+        });
+
+        const retry = await client
+          .from('owners')
+          .update(legacyPayload)
+          .eq('id', id)
+          .select()
+          .maybeSingle();
+        if (retry.error) throw retry.error;
+        return hydrateOwnerRecord({
+          ...(toCamel(retry.data) as Owner),
+          isFreeFromContractFee: effectiveFree,
+          repassCharges: effectiveRepass,
+        });
+      }
+      throw error;
     },
     async delete(id: string) {
       const { error } = await getClient().from('owners').delete().eq('id', id);

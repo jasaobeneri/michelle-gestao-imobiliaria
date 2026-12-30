@@ -63,6 +63,15 @@ export default function OwnersView({
       commission: 10,
       isArchived: false,
       splitContractFee: false,
+      isFreeFromContractFee: false,
+      repassCharges: {
+        condominio: false,
+        iptu: false,
+        agua: false,
+        luz: false,
+        internet: false,
+        outros: false,
+      },
     },
   });
 
@@ -140,6 +149,15 @@ export default function OwnersView({
       externalLink: owner.externalLink || '',
       isArchived: owner.isArchived || false,
       splitContractFee: owner.splitContractFee || false,
+      isFreeFromContractFee: owner.isFreeFromContractFee || false,
+      repassCharges: {
+        condominio: Boolean(owner.repassCharges?.condominio),
+        iptu: Boolean(owner.repassCharges?.iptu),
+        agua: Boolean(owner.repassCharges?.agua),
+        luz: Boolean(owner.repassCharges?.luz),
+        internet: Boolean(owner.repassCharges?.internet),
+        outros: Boolean(owner.repassCharges?.outros),
+      },
     });
     setIsModalOpen(true);
   };
@@ -151,6 +169,15 @@ export default function OwnersView({
       commission: 10,
       isArchived: false,
       splitContractFee: false,
+      isFreeFromContractFee: false,
+      repassCharges: {
+        condominio: false,
+        iptu: false,
+        agua: false,
+        luz: false,
+        internet: false,
+        outros: false,
+      },
       pix: '',
       bank: '',
       account: '',
@@ -317,7 +344,11 @@ export default function OwnersView({
                     {owner.commission}%
                   </td>
                   <td className="px-6 py-4 text-xs font-mono text-text-soft border-b border-border group-hover/row:bg-surface2 transition-colors">
-                    {owner.contractFee ? `${owner.contractFee}%` : '-'}
+                    {owner.isFreeFromContractFee
+                      ? 'Isento'
+                      : owner.contractFee
+                      ? `${owner.contractFee}%`
+                      : '-'}
                   </td>
                   <td className="px-6 py-4 border-b border-border group-hover/row:bg-surface2 transition-colors">
                     {owner.externalLink && (
@@ -478,13 +509,58 @@ export default function OwnersView({
                 error={errors.contractFee?.message}
                 {...register('contractFee')}
               />
-              <div className="md:col-span-2 flex items-center gap-3 p-4 bg-surface2 border border-border rounded-xl">
-                <input
-                  type="checkbox"
-                  {...register('splitContractFee')}
-                  className="w-5 h-5 accent-primary"
-                />
-                <div className="text-sm font-bold">Parcelar Taxa de Contrato (2x)</div>
+              <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex items-center gap-3 p-4 bg-surface2 border border-border rounded-xl cursor-pointer hover:border-primary/40 transition-all">
+                  <input
+                    type="checkbox"
+                    {...register('isFreeFromContractFee')}
+                    className="w-5 h-5 accent-primary cursor-pointer"
+                  />
+                  <div className="text-sm font-bold">Isento de Taxa de Contrato</div>
+                </label>
+                <label className="flex items-center gap-3 p-4 bg-surface2 border border-border rounded-xl cursor-pointer hover:border-primary/40 transition-all">
+                  <input
+                    type="checkbox"
+                    {...register('splitContractFee')}
+                    className="w-5 h-5 accent-primary cursor-pointer"
+                  />
+                  <div className="text-sm font-bold">Parcelar Taxa de Contrato (2x)</div>
+                </label>
+              </div>
+
+              <div className="md:col-span-2 p-4 bg-surface2 border border-border rounded-2xl space-y-3">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-primary">
+                    Encargos Recebidos pelo Proprietário no Pagamento
+                  </div>
+                  <p className="text-[0.7rem] text-text-muted mt-0.5 leading-relaxed">
+                    Marque os encargos que este proprietário recebe diretamente no repasse quando cobrados do inquilino. Os encargos não marcados serão retidos/descontados pela corretora para pagamento das contas correspondentes.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      ['condominio', 'Condomínio'],
+                      ['iptu', 'IPTU'],
+                      ['agua', 'Água'],
+                      ['luz', 'Luz'],
+                      ['internet', 'Internet'],
+                      ['outros', 'Outros'],
+                    ] as const
+                  ).map(([fieldKey, fieldLabel]) => (
+                    <label
+                      key={fieldKey}
+                      className="flex items-center gap-2.5 px-3 py-2.5 bg-surface border border-border rounded-xl cursor-pointer hover:border-primary/50 transition-all"
+                    >
+                      <input
+                        type="checkbox"
+                        {...register(`repassCharges.${fieldKey}`)}
+                        className="w-4 h-4 accent-primary cursor-pointer"
+                      />
+                      <span className="text-xs font-bold text-text">{fieldLabel}</span>
+                    </label>
+                  ))}
+                </div>
               </div>
               <div className="md:col-span-2">
                 <FormField
@@ -553,16 +629,51 @@ export default function OwnersView({
                 <div className="text-sm">
                   <span className="text-text-muted">Taxa de Contrato:</span>{' '}
                   <strong className="text-primary">
-                    {viewingOwner.contractFee ? `${viewingOwner.contractFee}%` : 'Isento'}
+                    {viewingOwner.isFreeFromContractFee || !viewingOwner.contractFee
+                      ? 'Isento'
+                      : `${viewingOwner.contractFee}%`}
                   </strong>
                 </div>
-                {viewingOwner.splitContractFee && (
+                {!viewingOwner.isFreeFromContractFee && viewingOwner.splitContractFee && (
                   <div className="text-[0.65rem] text-primary/80 italic font-bold">
                     - Parcelamento em 2x ativado
                   </div>
                 )}
                 <div className="text-sm">
                   <span className="text-text-muted">PIX:</span> {viewingOwner.pix || '-'}
+                </div>
+                <div className="pt-2 border-t border-border/50">
+                  <div className="text-[0.68rem] font-bold uppercase text-text-muted mb-1.5">
+                    Encargos Repassados ao Proprietário:
+                  </div>
+                  {viewingOwner.repassCharges &&
+                  Object.values(viewingOwner.repassCharges).some(Boolean) ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['condominio', 'Condomínio'],
+                          ['iptu', 'IPTU'],
+                          ['agua', 'Água'],
+                          ['luz', 'Luz'],
+                          ['internet', 'Internet'],
+                          ['outros', 'Outros'],
+                        ] as const
+                      )
+                        .filter(([k]) => viewingOwner.repassCharges?.[k])
+                        .map(([k, lbl]) => (
+                          <span
+                            key={k}
+                            className="px-2 py-0.5 rounded-full bg-primary/15 border border-primary/30 text-primary text-[0.65rem] font-bold"
+                          >
+                            {lbl}
+                          </span>
+                        ))}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-text-muted">
+                      Apenas aluguel (encargos retidos pela corretora)
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

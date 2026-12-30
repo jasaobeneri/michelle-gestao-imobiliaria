@@ -41,6 +41,7 @@ import { db } from '@/lib/supabase-service';
 import { getSupabase } from '@/lib/supabase';
 import { SmartImage } from '@/components/ui/Shared';
 import { useToast } from '@/components/ui/Toast';
+import { DEFAULT_BROKER_PIX_KEY } from '@/lib/utils';
 
 // Dynamic View Components
 const DashboardView = dynamic(() => import('@/components/DashboardView'), { loading: () => <ViewLoading /> });
@@ -58,11 +59,12 @@ const LeadsView = dynamic(() => import('@/components/LeadsView'), { loading: () 
 
 const DEFAULT_SETTINGS: AppSettings = {
   name: 'Michelle Machado',
-  cnpj: '',
+  cnpj: '922.419.050-20',
   creci: '58340 F',
   phone: '(53) 99165-1608',
   email: 'michellecorretoradeimoveis@gmail.com',
   logo: 'https://picsum.photos/seed/logo/200/200',
+  pixKey: DEFAULT_BROKER_PIX_KEY,
   darkMode: true,
 };
 
@@ -84,7 +86,11 @@ function loadCachedSettings(): AppSettings {
     const saved = localStorage.getItem('michelle_settings');
     if (saved) {
       const parsed = JSON.parse(saved) as Partial<AppSettings>;
-      return { ...DEFAULT_SETTINGS, ...parsed };
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        pixKey: parsed.pixKey?.trim() || DEFAULT_BROKER_PIX_KEY,
+      };
     }
   } catch {
     localStorage.removeItem('michelle_settings');
@@ -107,11 +113,17 @@ export default function MichelleApp() {
         .get()
         .then(remote => {
           if (remote) {
-            setSettings(remote);
-            if (typeof remote.darkMode === 'boolean') {
-              setIsDark(remote.darkMode);
+            const cached = loadCachedSettings();
+            const merged: AppSettings = {
+              ...DEFAULT_SETTINGS,
+              ...remote,
+              pixKey: remote.pixKey?.trim() || cached.pixKey?.trim() || DEFAULT_BROKER_PIX_KEY,
+            };
+            setSettings(merged);
+            if (typeof merged.darkMode === 'boolean') {
+              setIsDark(merged.darkMode);
             }
-            localStorage.setItem('michelle_settings', JSON.stringify(remote));
+            localStorage.setItem('michelle_settings', JSON.stringify(merged));
           }
         })
         .catch(err => console.warn('Não foi possível carregar configurações do banco:', err));

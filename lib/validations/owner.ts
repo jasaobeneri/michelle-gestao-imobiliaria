@@ -21,6 +21,17 @@ export const ownerSchema = z.object({
   email: z.string().email('E-mail inválido').optional().or(z.literal('')),
   commission: z.coerce.number().min(0, 'A comissão não pode ser negativa'),
   contractFee: z.coerce.number().min(0, 'A taxa não pode ser negativa').optional(),
+  isFreeFromContractFee: z.boolean().optional().default(false),
+  repassCharges: z
+    .object({
+      condominio: z.boolean().optional(),
+      iptu: z.boolean().optional(),
+      agua: z.boolean().optional(),
+      luz: z.boolean().optional(),
+      internet: z.boolean().optional(),
+      outros: z.boolean().optional(),
+    })
+    .optional(),
   bank: z.string().optional(),
   account: z.string().optional(),
   pix: z.string().optional(),

@@ -26,6 +26,15 @@ export type AppSettings = {
   darkMode: boolean;
 };
 
+export type OwnerRepassCharges = {
+  condominio?: boolean;
+  iptu?: boolean;
+  agua?: boolean;
+  luz?: boolean;
+  internet?: boolean;
+  outros?: boolean;
+};
+
 export type Owner = {
   id: string;
   code?: string;
@@ -35,6 +44,8 @@ export type Owner = {
   email: string;
   commission: number;
   contractFee?: number;
+  isFreeFromContractFee?: boolean;
+  repassCharges?: OwnerRepassCharges;
   bank?: string;
   account?: string;
   pix?: string;
@@ -144,6 +155,14 @@ export type OwnerChargeSnapshot = {
   generatedAt: string;
   dueDate: string;
   baseValue: number;
+  condominio?: number;
+  iptu?: number;
+  iptuInstallment?: string;
+  agua?: number;
+  luz?: number;
+  internet?: number;
+  outros?: number;
+  repassCharges?: OwnerRepassCharges;
   barcodeOrPix?: string;
   notes?: string;
   totalValue: number;

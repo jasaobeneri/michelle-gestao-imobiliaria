@@ -52,7 +52,12 @@ export function calculateFinancials(
 
   const adminFeeRate = (owner?.commission ?? 10) / 100;
   const monthlyAdminFee = rent * adminFeeRate;
-  const contractFeeTotal = tenant.isFreeFromContractFee ? 0 : (owner?.contractFee ? rent * (owner.contractFee / 100) : 0);
+  const isOwnerExemptFromContractFee = Boolean(owner?.isFreeFromContractFee);
+  const contractFeeTotal = isOwnerExemptFromContractFee
+    ? 0
+    : owner?.contractFee
+    ? rent * (owner.contractFee / 100)
+    : 0;
   const propRent = tenant.startDate
     ? calculateProportionalRent(rent, tenant.startDate)
     : rent;

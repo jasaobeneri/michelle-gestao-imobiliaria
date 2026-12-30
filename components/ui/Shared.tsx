@@ -184,6 +184,123 @@ export const FormField = React.forwardRef<
 });
 FormField.displayName = 'FormField';
 
+/**
+ * Campo monetário em Reais (R$) sem zero travado à esquerda e com suporte fluido a centavos (vírgula ou ponto).
+ */
+export function CurrencyField({
+  label,
+  value,
+  onValueChange,
+  required,
+  error,
+  placeholder = '0,00',
+  readOnly,
+}: {
+  label?: string;
+  value: number | undefined | null;
+  onValueChange: (val: number) => void;
+  required?: boolean;
+  error?: string;
+  placeholder?: string;
+  readOnly?: boolean;
+}) {
+  const numericVal = typeof value === 'number' && !isNaN(value) ? value : 0;
+
+  const formatForBlurred = (n: number): string => {
+    if (!n || n === 0) return '';
+    return n.toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  };
+
+  const formatForFocused = (n: number): string => {
+    if (!n || n === 0) return '';
+    if (Number.isInteger(n)) return String(n);
+    return n.toFixed(2).replace('.', ',');
+  };
+
+  const [isFocused, setIsFocused] = useState(false);
+  const [draftText, setDraftText] = useState<string>('');
+
+  const parseRawCurrency = (raw: string): { display: string; num: number } => {
+    if (!raw.trim()) return { display: '', num: 0 };
+
+    // Caso o usuário cole um valor formatado como "1.356,22" ou "R$ 1.356,22"
+    let cleaned = raw.replace(/[^\d.,]/g, '');
+    if (cleaned.includes('.') && cleaned.includes(',')) {
+      cleaned = cleaned.replace(/\./g, '');
+    } else if (cleaned.includes('.') && !cleaned.includes(',')) {
+      // Converte ponto do teclado numérico em vírgula decimal
+      cleaned = cleaned.replace('.', ',');
+    }
+
+    // Mantém apenas a primeira vírgula e limita a 2 casas decimais
+    const parts = cleaned.split(',');
+    const intPart = parts[0].replace(/^0+(?=\d)/, ''); // remove zeros à esquerda como "0850" -> "850"
+    let display = intPart;
+    if (parts.length > 1) {
+      const decPart = parts.slice(1).join('').slice(0, 2);
+      display = `${intPart || '0'},${decPart}`;
+    }
+
+    const parsed = parseFloat(display.replace(',', '.'));
+    return {
+      display,
+      num: isNaN(parsed) ? 0 : parsed,
+    };
+  };
+
+  const handleFocus = () => {
+    setDraftText(formatForFocused(numericVal));
+    setIsFocused(true);
+  };
+
+  const handleBlur = () => {
+    setIsFocused(false);
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { display, num } = parseRawCurrency(e.target.value);
+    setDraftText(display);
+    onValueChange(num);
+  };
+
+  const displayValue = isFocused ? draftText : formatForBlurred(numericVal);
+
+  return (
+    <div className={label ? 'space-y-2' : ''}>
+      {label && (
+        <label className="block text-[0.72rem] font-bold text-text-muted uppercase tracking-wider ml-1">
+          {label} {required && <span className="text-danger">*</span>}
+        </label>
+      )}
+      <div
+        className={`flex items-center w-full bg-surface2 border rounded-xl focus-within:border-primary transition-all overflow-hidden ${
+          error ? 'border-danger focus-within:ring-1 focus-within:ring-danger' : 'border-border'
+        }`}
+      >
+        <span className="pl-3.5 pr-1.5 py-3 text-xs font-extrabold text-primary select-none shrink-0">
+          R$
+        </span>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={displayValue}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+          onChange={handleChange}
+          placeholder={placeholder}
+          readOnly={readOnly}
+          required={required}
+          className="w-full py-3 pr-3 pl-1 bg-transparent text-text text-sm outline-none font-semibold placeholder:text-text-muted/50 placeholder:font-normal"
+        />
+      </div>
+      {error && <p className="text-danger text-xs font-semibold ml-1 mt-1">{error}</p>}
+    </div>
+  );
+}
+
 export function StatusBadge({ status }: { status: string }) {
   const getStyles = () => {
     switch (status) {

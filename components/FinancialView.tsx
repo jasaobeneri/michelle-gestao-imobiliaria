@@ -21,6 +21,7 @@ import {
   Contract,
   Tenant,
   Owner,
+  OwnerRepassCharges,
   Property,
   Receipt,
   AppSettings,
@@ -29,7 +30,7 @@ import {
   TenantChargeSnapshot,
   OwnerChargeSnapshot,
 } from '@/lib/types';
-import { Modal, FormField, StatusBadge } from './ui/Shared';
+import { Modal, FormField, CurrencyField, StatusBadge } from './ui/Shared';
 import { useToast } from './ui/Toast';
 import {
   formatDateBR,
@@ -40,9 +41,29 @@ import {
   formatCPF,
   compareCodes,
   normalizeOwnerBaseCode,
+  getTenantDueDateForCompetence,
+  DEFAULT_BROKER_PIX_KEY,
 } from '@/lib/utils';
 
 type StatusFilter = 'todos' | 'pendente' | 'atrasado' | 'pago';
+
+type ChargeKey = keyof OwnerRepassCharges;
+
+const EXTRA_CHARGE_DEFS: { key: ChargeKey; label: string }[] = [
+  { key: 'condominio', label: 'Condomínio' },
+  { key: 'iptu', label: 'IPTU' },
+  { key: 'agua', label: 'Água' },
+  { key: 'luz', label: 'Luz' },
+  { key: 'internet', label: 'Internet' },
+  { key: 'outros', label: 'Outros' },
+];
+
+function formatMoneyBR(val: number): string {
+  return Number(val || 0).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
 
 function getInitialCompetence(): string {
   if (typeof window !== 'undefined') {
@@ -103,6 +124,8 @@ export default function FinancialView({
   const [isSyncingOverdue, setIsSyncingOverdue] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
 
+  const defaultBrokerPix = settings.pixKey?.trim() || DEFAULT_BROKER_PIX_KEY;
+
   // Modal de Visualização do Recibo Gerado
   const [viewingReceipt, setViewingReceipt] = useState<Receipt | null>(null);
 
@@ -128,7 +151,7 @@ export default function FinancialView({
     }
   };
 
-  // ── Estado do Modal "Emitir Cobrança" (Inquilino ou Proprietário) ──
+  // ── Estado do Modal "Emitir Cobrança" (Inquilino) / "Emitir Pagamento" (Proprietário) ──
   const [isCobrancaModalOpen, setIsCobrancaModalOpen] = useState(false);
   const [cobrancaTargetType, setCobrancaTargetType] = useState<'Inquilino' | 'Proprietário'>(
     'Inquilino'
@@ -147,12 +170,13 @@ export default function FinancialView({
   const [cobrancaLateMonths, setCobrancaLateMonths] = useState<number>(0);
   const [cobrancaBarcodeOrPix, setCobrancaBarcodeOrPix] = useState('');
   const [cobrancaNotes, setCobrancaNotes] = useState('');
+  const [ownerRepassFlags, setOwnerRepassFlags] = useState<OwnerRepassCharges>({});
   const [isSavingCobranca, setIsSavingCobranca] = useState(false);
 
-  // Despesas/Manutenções para Demonstrativo/Cobrança de Proprietário
+  // Outros descontos / despesas do proprietário (ex: Fundo de Reserva, Manutenções)
   const [maintenanceItems, setMaintenanceItems] = useState<MaintenanceDeduction[]>([]);
   const [newMaintDesc, setNewMaintDesc] = useState('');
-  const [newMaintVal, setNewMaintVal] = useState('');
+  const [newMaintVal, setNewMaintVal] = useState<number>(0);
 
   const propertyMap = useMemo(() => new Map(properties.map(p => [p.id, p])), [properties]);
   const ownerMap = useMemo(() => new Map(owners.map(o => [o.id, o])), [owners]);
@@ -163,7 +187,6 @@ export default function FinancialView({
     return base ? `${base}.01` : '';
   }, []);
 
-  // Helpers compatíveis com dados novos (tenantCharge/ownerCharge) e legados (targetType)
   const extractTenantCharge = useCallback(
     (payment?: Payment): TenantChargeSnapshot | undefined => {
       const details = payment?.boletoDetails;
@@ -256,20 +279,11 @@ export default function FinancialView({
     });
   }, [tenants, resolveContract, filterComp, propertyMap, ownerMap, getPropertyCode]);
 
-  const getDueDateForCompetence = useCallback((comp: string, dueDay = 10) => {
-    const [year, month] = comp.split('-').map(Number);
-    let nextMonth = month + 1;
-    let nextYear = year;
-    if (nextMonth > 12) {
-      nextMonth = 1;
-      nextYear += 1;
-    }
-    const maxDays = new Date(nextYear, nextMonth, 0).getDate();
-    const safeDay = Math.min(Math.max(dueDay || 10, 1), maxDays);
-    return `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+  // Vencimento padrão dos inquilinos: 5º dia útil do mês subsequente à competência
+  const getDueDateForCompetence = useCallback((comp: string) => {
+    return getTenantDueDateForCompetence(comp);
   }, []);
 
-  // Prioriza sempre o lançamento mais completo (com cobrança salva ou pago) caso haja mais de um
   const paymentByContractComp = useMemo(() => {
     const map = new Map<string, Payment>();
     const scorePayment = (p: Payment) =>
@@ -306,7 +320,6 @@ export default function FinancialView({
     [contracts, paymentByContractComp, filterComp]
   );
 
-  // Localiza o recibo gerado desta competência para o Inquilino ou Proprietário
   const findTenantReceiptForCompetence = useCallback(
     (tenant: Tenant): Receipt | undefined => {
       const compBR = filterComp.split('-').reverse().join('/');
@@ -341,18 +354,15 @@ export default function FinancialView({
     (tenant: Tenant, payment?: Payment): boolean => {
       if (payment?.status === 'Pago' || payment?.status === 'Cancelado') return false;
       if (payment?.status === 'Atrasado') return true;
-      const contract = resolveContract(tenant);
       const tCharge = extractTenantCharge(payment);
-      const dueStr =
-        tCharge?.dueDate ||
-        payment?.dueDate ||
-        getDueDateForCompetence(filterComp, contract?.dueDay);
+      const dueStr = tCharge?.dueDate || getDueDateForCompetence(filterComp);
       const todayStr = new Date().toISOString().slice(0, 10);
       return todayStr > dueStr;
     },
-    [resolveContract, extractTenantCharge, getDueDateForCompetence, filterComp]
+    [extractTenantCharge, getDueDateForCompetence, filterComp]
   );
 
+  // ── Cálculo completo tanto do Inquilino quanto do Pagamento ao Proprietário ──
   const calculateFinancials = useCallback(
     (tenant: Tenant) => {
       const property = tenant.propertyId ? propertyMap.get(tenant.propertyId) : undefined;
@@ -374,17 +384,103 @@ export default function FinancialView({
       const oCharge = extractOwnerCharge(existingPayment);
       const baseRent = getEffectiveRent();
 
-      const grossForOwner = oCharge?.baseValue ?? tCharge?.baseValue ?? existingPayment?.value ?? baseRent;
+      // Se a cobrança do inquilino foi salva mais recentemente que o pagamento do proprietário,
+      // prioriza os valores cobrados do inquilino para manter ambos sincronizados.
+      const preferTenantValues = Boolean(
+        tCharge && (!oCharge || (tCharge.generatedAt || '') >= (oCharge.generatedAt || ''))
+      );
 
+      const rentForOwner = preferTenantValues
+        ? tCharge?.baseValue ?? baseRent
+        : oCharge?.baseValue ?? tCharge?.baseValue ?? existingPayment?.value ?? baseRent;
+
+      const chargesChargedToTenant: Record<ChargeKey, number> = {
+        condominio: preferTenantValues
+          ? Number(tCharge?.condominio || 0)
+          : Number(oCharge?.condominio ?? tCharge?.condominio ?? 0),
+        iptu: preferTenantValues
+          ? Number(tCharge?.iptu || 0)
+          : Number(oCharge?.iptu ?? tCharge?.iptu ?? 0),
+        agua: preferTenantValues
+          ? Number(tCharge?.agua || 0)
+          : Number(oCharge?.agua ?? tCharge?.agua ?? 0),
+        luz: preferTenantValues
+          ? Number(tCharge?.luz || 0)
+          : Number(oCharge?.luz ?? tCharge?.luz ?? 0),
+        internet: preferTenantValues
+          ? Number(tCharge?.internet || 0)
+          : Number(oCharge?.internet ?? tCharge?.internet ?? 0),
+        outros: preferTenantValues
+          ? Number(tCharge?.outros || 0)
+          : Number(oCharge?.outros ?? tCharge?.outros ?? 0),
+      };
+
+      const iptuInstallment =
+        (preferTenantValues ? tCharge?.iptuInstallment : oCharge?.iptuInstallment) ||
+        tCharge?.iptuInstallment ||
+        '';
+
+      const effectiveRepassFlags: OwnerRepassCharges = {
+        ...(owner?.repassCharges || {}),
+        ...(oCharge?.repassCharges || {}),
+      };
+
+      const extraChargesTotal = EXTRA_CHARGE_DEFS.reduce(
+        (acc, d) => acc + (chargesChargedToTenant[d.key] || 0),
+        0
+      );
+
+      // Total cobrado do inquilino (Aluguel + Condomínio + IPTU + Água + Luz + Internet + Outros)
+      const totalCollectedForOwner = rentForOwner + extraChargesTotal;
+
+      // Encargos retidos pela Corretora (cobrados do inquilino, mas NÃO repassados ao proprietário)
+      const retainedChargesList = EXTRA_CHARGE_DEFS.filter(
+        d => chargesChargedToTenant[d.key] > 0 && !effectiveRepassFlags[d.key]
+      ).map(d => ({
+        key: d.key,
+        label:
+          d.key === 'iptu' && iptuInstallment
+            ? `IPTU (Parc. ${iptuInstallment})`
+            : d.label,
+        value: chargesChargedToTenant[d.key],
+      }));
+
+      const repassedChargesList = EXTRA_CHARGE_DEFS.filter(
+        d => chargesChargedToTenant[d.key] > 0 && Boolean(effectiveRepassFlags[d.key])
+      ).map(d => ({
+        key: d.key,
+        label:
+          d.key === 'iptu' && iptuInstallment
+            ? `IPTU (Parc. ${iptuInstallment})`
+            : d.label,
+        value: chargesChargedToTenant[d.key],
+      }));
+
+      const allExtraChargesList = EXTRA_CHARGE_DEFS.filter(
+        d => chargesChargedToTenant[d.key] > 0
+      ).map(d => ({
+        key: d.key,
+        label:
+          d.key === 'iptu' && iptuInstallment
+            ? `IPTU (Parc. ${iptuInstallment})`
+            : d.label,
+        value: chargesChargedToTenant[d.key],
+        repassedToOwner: Boolean(effectiveRepassFlags[d.key]),
+      }));
+
+      const retainedChargesTotal = retainedChargesList.reduce((s, i) => s + i.value, 0);
+
+      // Taxa de administração calculada EXCLUSIVAMENTE sobre o valor do Aluguel
       const adminFeeRate = (owner?.commission ?? 10) / 100;
-      const monthlyAdminFee = grossForOwner * adminFeeRate;
+      const monthlyAdminFee = rentForOwner * adminFeeRate;
 
       const contract = resolveContract(tenant);
       const contractFeeRate = (owner?.contractFee || 0) / 100;
-      const totalContractFee = tenant.isFreeFromContractFee ? 0 : grossForOwner * contractFeeRate;
+      const isExemptFromContractFee = Boolean(owner?.isFreeFromContractFee);
+      const totalContractFee = isExemptFromContractFee ? 0 : rentForOwner * contractFeeRate;
 
       let currentContractFee = 0;
-      if (contract && contract.startDate) {
+      if (contract && contract.startDate && totalContractFee > 0) {
         const startComp = contract.startDate.slice(0, 7);
         const compDate = new Date(filterComp + '-01T12:00:00');
         const startDate = new Date(startComp + '-01T12:00:00');
@@ -405,7 +501,8 @@ export default function FinancialView({
         (existingPayment?.maintenanceDeductions?.reduce((s, i) => s + (i.value || 0), 0) || 0);
 
       const totalAgencyFees = monthlyAdminFee + currentContractFee;
-      const netRepasse = grossForOwner - totalAgencyFees - savedMaint;
+      const netRepasse =
+        totalCollectedForOwner - totalAgencyFees - retainedChargesTotal - savedMaint;
 
       const tenantChargeTotal = tCharge
         ? tCharge.totalValue
@@ -418,7 +515,16 @@ export default function FinancialView({
         owner,
         contract,
         rent: baseRent,
-        grossForOwner,
+        rentForOwner,
+        chargesChargedToTenant,
+        iptuInstallment,
+        effectiveRepassFlags,
+        extraChargesTotal,
+        allExtraChargesList,
+        repassedChargesList,
+        retainedChargesList,
+        retainedChargesTotal,
+        grossForOwner: totalCollectedForOwner,
         tenantChargeTotal,
         monthlyAdminFee,
         contractFeeCharged: currentContractFee,
@@ -436,6 +542,66 @@ export default function FinancialView({
       extractTenantCharge,
       extractOwnerCharge,
     ]
+  );
+
+  // Monta texto padronizado do Demonstrativo/Recibo do Proprietário com todos os créditos e descontos
+  const buildOwnerBreakdownTextLines = useCallback(
+    (params: {
+      rentValue: number;
+      commissionPct: number;
+      adminFeeValue: number;
+      contractFeeValue: number;
+      iptuInstallment?: string;
+      charges: Record<ChargeKey, number>;
+      repassFlags: OwnerRepassCharges;
+      extraDeductions: MaintenanceDeduction[];
+      netValue: number;
+    }) => {
+      const lines: string[] = [];
+      lines.push(`(+) Aluguel: R$ ${formatMoneyBR(params.rentValue)}`);
+
+      for (const def of EXTRA_CHARGE_DEFS) {
+        const amount = Number(params.charges[def.key] || 0);
+        if (amount > 0) {
+          const lbl =
+            def.key === 'iptu' && params.iptuInstallment
+              ? `IPTU (Parc. ${params.iptuInstallment})`
+              : def.label;
+          lines.push(`(+) ${lbl}: R$ ${formatMoneyBR(amount)}`);
+        }
+      }
+
+      lines.push(
+        `(-) Taxa de Administração (${params.commissionPct}% s/ aluguel): - R$ ${formatMoneyBR(
+          params.adminFeeValue
+        )}`
+      );
+
+      if (params.contractFeeValue > 0) {
+        lines.push(`(-) Taxa de Contrato: - R$ ${formatMoneyBR(params.contractFeeValue)}`);
+      }
+
+      for (const def of EXTRA_CHARGE_DEFS) {
+        const amount = Number(params.charges[def.key] || 0);
+        if (amount > 0 && !params.repassFlags[def.key]) {
+          const lbl =
+            def.key === 'iptu' && params.iptuInstallment
+              ? `IPTU (Parc. ${params.iptuInstallment})`
+              : def.label;
+          lines.push(`(-) ${lbl} (pago pela Corretora): - R$ ${formatMoneyBR(amount)}`);
+        }
+      }
+
+      for (const item of params.extraDeductions) {
+        if (item.value > 0) {
+          lines.push(`(-) ${item.description}: - R$ ${formatMoneyBR(item.value)}`);
+        }
+      }
+
+      lines.push(`(=) Valor Líquido: R$ ${formatMoneyBR(params.netValue)}`);
+      return lines;
+    },
+    []
   );
 
   const filteredRentals = useMemo(() => {
@@ -520,7 +686,10 @@ export default function FinancialView({
     return `${meses[parseInt(mes, 10) - 1] || mes} ${ano}`;
   }, [filterComp]);
 
-  const resolveValidContractId = async (tenant: Tenant, existingPayment?: Payment): Promise<string | null> => {
+  const resolveValidContractId = async (
+    tenant: Tenant,
+    existingPayment?: Payment
+  ): Promise<string | null> => {
     if (existingPayment?.contractId) return existingPayment.contractId;
     const existing = resolveContract(tenant);
     if (existing?.id) return existing.id;
@@ -530,7 +699,6 @@ export default function FinancialView({
     return tenant.propertyId || null;
   };
 
-  // Sincroniza no banco os pagamentos vencidos como "Atrasado"
   const handleSyncOverdueToDb = async () => {
     setIsSyncingOverdue(true);
     let updatedCount = 0;
@@ -542,9 +710,8 @@ export default function FinancialView({
           if (!financials) continue;
           const contractId = await resolveValidContractId(tenant, payment);
           if (!contractId) continue;
-          const dueDate =
-            payment?.dueDate ||
-            getDueDateForCompetence(filterComp, financials.contract?.dueDay);
+          const tCharge = extractTenantCharge(payment);
+          const dueDate = tCharge?.dueDate || getDueDateForCompetence(filterComp);
           await onPaymentUpdate({
             ...payment,
             id: payment?.id,
@@ -576,65 +743,42 @@ export default function FinancialView({
   ): { lines: string[]; total: number } => {
     if (!charge) {
       return {
-        lines: [
-          `Aluguel: R$ ${fallbackRent.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
-        ],
+        lines: [`Aluguel: R$ ${formatMoneyBR(fallbackRent)}`],
         total: fallbackRent,
       };
     }
 
     const lines: string[] = [];
-    lines.push(
-      `Aluguel: R$ ${Number(charge.baseValue || 0).toLocaleString('pt-BR', {
-        minimumFractionDigits: 2,
-      })}`
-    );
+    lines.push(`Aluguel: R$ ${formatMoneyBR(charge.baseValue || 0)}`);
     if (charge.condominio && charge.condominio > 0) {
-      lines.push(
-        `Condomínio: R$ ${charge.condominio.toLocaleString('pt-BR', {
-          minimumFractionDigits: 2,
-        })}`
-      );
+      lines.push(`Condomínio: R$ ${formatMoneyBR(charge.condominio)}`);
     }
     if (charge.iptu && charge.iptu > 0) {
       lines.push(
-        `IPTU${charge.iptuInstallment ? ` (Parc. ${charge.iptuInstallment})` : ''}: R$ ${charge.iptu.toLocaleString(
-          'pt-BR',
-          { minimumFractionDigits: 2 }
+        `IPTU${charge.iptuInstallment ? ` (Parc. ${charge.iptuInstallment})` : ''}: R$ ${formatMoneyBR(
+          charge.iptu
         )}`
       );
     }
     if (charge.agua && charge.agua > 0) {
-      lines.push(
-        `Água: R$ ${charge.agua.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
-      );
+      lines.push(`Água: R$ ${formatMoneyBR(charge.agua)}`);
     }
     if (charge.luz && charge.luz > 0) {
-      lines.push(
-        `Luz: R$ ${charge.luz.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
-      );
+      lines.push(`Luz: R$ ${formatMoneyBR(charge.luz)}`);
     }
     if (charge.internet && charge.internet > 0) {
-      lines.push(
-        `Internet: R$ ${charge.internet.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
-      );
+      lines.push(`Internet: R$ ${formatMoneyBR(charge.internet)}`);
     }
     if (charge.outros && charge.outros > 0) {
-      lines.push(
-        `Outros: R$ ${charge.outros.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
-      );
+      lines.push(`Outros: R$ ${formatMoneyBR(charge.outros)}`);
     }
     if (charge.multa && charge.multa > 0) {
-      lines.push(
-        `Multa/Encargos: R$ ${charge.multa.toLocaleString('pt-BR', {
-          minimumFractionDigits: 2,
-        })}`
-      );
+      lines.push(`Multa/Encargos: R$ ${formatMoneyBR(charge.multa)}`);
     }
     return { lines, total: charge.totalValue };
   };
 
-  // ── Mensagem de WhatsApp ("Enviar Lembrete") com TODAS as informações da Cobrança ──
+  // ── Mensagem de WhatsApp ("Enviar Informações") — Inquilino ──
   const buildTenantWhatsAppUrl = (
     tenant: Tenant,
     financials: NonNullable<ReturnType<typeof calculateFinancials>>,
@@ -642,42 +786,35 @@ export default function FinancialView({
   ) => {
     const phone = formatWhatsAppNumber(tenant.phone, '');
     const tCharge = extractTenantCharge(payment);
-    const dueStr = formatDateBR(
-      tCharge?.dueDate ||
-        payment?.dueDate ||
-        getDueDateForCompetence(filterComp, financials.contract?.dueDay)
-    );
+    const dueStr = formatDateBR(tCharge?.dueDate || getDueDateForCompetence(filterComp));
     const compBR = filterComp.split('-').reverse().join('/');
     const isPaid = payment?.status === 'Pago';
     const overdue = isTenantOverdue(tenant, payment);
     const { lines, total } = buildTenantChargeLines(tCharge, financials.rent);
     const itemLines = lines.map(l => `• ${l}`).join('\n');
-    const paymentCodeOrPix = tCharge?.barcodeOrPix?.trim() || settings.pixKey?.trim() || '';
+    const paymentCodeOrPix = tCharge?.barcodeOrPix?.trim() || defaultBrokerPix;
 
     let msg = '';
     if (isPaid) {
-      msg = `Olá ${tenant.name}! Tudo bem?\nConfirmamos o recebimento referente a *${compBR}* do imóvel *${financials.property.address}*:\n\n${itemLines}\n• *Total Pago: R$ ${(
+      msg = `Olá ${tenant.name}! Tudo bem?\nConfirmamos o recebimento referente a *${compBR}* do imóvel *${financials.property.address}*:\n\n${itemLines}\n• *Total Pago: R$ ${formatMoneyBR(
         payment?.paidValue || total
-      ).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*\n\nMuito obrigado! — *${
-        settings.name
-      }*`;
+      )}*\n\nMuito obrigado! — *${settings.name}*`;
     } else {
       const headerLine = overdue
         ? `Identificamos em aberto a cobrança referente à competência *${compBR}* do imóvel *${financials.property.address}* (vencimento em *${dueStr}*):`
-        : `Segue o lembrete e detalhamento da cobrança referente à competência *${compBR}* do imóvel *${financials.property.address}*:`;
+        : `Seguem as informações da cobrança referente à competência *${compBR}* do imóvel *${financials.property.address}*:`;
 
-      msg = `Olá ${tenant.name}, tudo bem? Aqui é da *${settings.name}*.\n${headerLine}\n\n• *Vencimento: ${dueStr}*\n${itemLines}\n• *Valor Total: R$ ${total.toLocaleString(
-        'pt-BR',
-        { minimumFractionDigits: 2 }
+      msg = `Olá ${tenant.name}, tudo bem? Aqui é da *${settings.name}*.\n${headerLine}\n\n• *Vencimento: ${dueStr}*\n${itemLines}\n• *Valor Total: R$ ${formatMoneyBR(
+        total
       )}*${
-        paymentCodeOrPix ? `\n\n*Dados para Pagamento (PIX):*\n${paymentCodeOrPix}` : ''
+        paymentCodeOrPix ? `\n\n*Chave PIX para Pagamento:*\n${paymentCodeOrPix}` : ''
       }${tCharge?.notes ? `\n\n*Observações:* ${tCharge.notes}` : ''}\n\nQualquer dúvida estamos à disposição!`;
     }
 
     return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
   };
 
-  // ── Mensagem de WhatsApp para Proprietário com informações do Demonstrativo/Repasse ──
+  // ── Mensagem de WhatsApp ("Enviar Informações") — Proprietário ──
   const buildOwnerWhatsAppUrl = (
     tenant: Tenant,
     financials: NonNullable<ReturnType<typeof calculateFinancials>>,
@@ -688,21 +825,21 @@ export default function FinancialView({
     const isRepassed = payment?.ownerPaymentStatus === 'Pago';
     const oCharge = extractOwnerCharge(payment);
 
-    const maintLines =
-      payment?.maintenanceDeductions && payment.maintenanceDeductions.length > 0
-        ? payment.maintenanceDeductions
-            .map(
-              m =>
-                `• (-) ${m.description}: R$ ${m.value.toLocaleString('pt-BR', {
-                  minimumFractionDigits: 2,
-                })}`
-            )
-            .join('\n') + '\n'
-        : financials.maintenanceTotal > 0
-        ? `• (-) Manutenções/Despesas: R$ ${financials.maintenanceTotal.toLocaleString('pt-BR', {
-            minimumFractionDigits: 2,
-          })}\n`
-        : '';
+    const breakdownLines = buildOwnerBreakdownTextLines({
+      rentValue: financials.rentForOwner,
+      commissionPct: financials.owner?.commission ?? 10,
+      adminFeeValue: financials.monthlyAdminFee,
+      contractFeeValue: financials.contractFeeCharged,
+      iptuInstallment: financials.iptuInstallment,
+      charges: financials.chargesChargedToTenant,
+      repassFlags: financials.effectiveRepassFlags,
+      extraDeductions: payment?.maintenanceDeductions || [],
+      netValue: financials.netRepasse,
+    });
+
+    const formattedLines = breakdownLines
+      .map(l => (l.startsWith('(=)') ? `• *${l}*` : `• ${l}`))
+      .join('\n');
 
     const dueInfo = oCharge?.dueDate
       ? `\n• Data prevista: *${formatDateBR(oCharge.dueDate)}*`
@@ -712,25 +849,18 @@ export default function FinancialView({
       : '';
     const notesInfo = oCharge?.notes ? `\n\n*Observações:* ${oCharge.notes}` : '';
 
-    const msg = `Olá ${financials.owner?.name || ''}! Tudo bem? Aqui é da *${settings.name}*.\nSegue o demonstrativo de ${
-      isRepassed ? 'repasse realizado' : 'repasse / fechamento'
-    } referente a *${compBR}* (${financials.property.address} — Inq. ${tenant.name}):${dueInfo}\n\n• Aluguel Bruto: R$ ${financials.grossForOwner.toLocaleString(
-      'pt-BR',
-      { minimumFractionDigits: 2 }
-    )}\n• (-) Taxas da Corretora: R$ ${financials.totalAgencyFees.toLocaleString('pt-BR', {
-      minimumFractionDigits: 2,
-    })}\n${maintLines}• *(=) Valor Líquido: R$ ${financials.netRepasse.toLocaleString('pt-BR', {
-      minimumFractionDigits: 2,
-    })}*${pixInfo}${
+    const msg = `Olá ${financials.owner?.name || ''}! Tudo bem? Aqui é da *${settings.name}*.\nSeguem as informações do ${
+      isRepassed ? 'pagamento realizado' : 'pagamento / demonstrativo'
+    } referente a *${compBR}* (${financials.property.address} — Inq. ${tenant.name}):${dueInfo}\n\n${formattedLines}${pixInfo}${
       isRepassed && payment?.ownerPaymentDate
-        ? `\n\nData da baixa do repasse: ${formatDateBR(payment.ownerPaymentDate)}`
+        ? `\n\nData do pagamento: ${formatDateBR(payment.ownerPaymentDate)}`
         : ''
     }${notesInfo}`;
 
     return `https://wa.me/${ownerPhone}?text=${encodeURIComponent(msg)}`;
   };
 
-  // ── Preenche o formulário do Modal "Emitir Cobrança" com TODOS os dados salvos ──
+  // ── Preenche o formulário do Modal "Emitir Cobrança" / "Emitir Pagamento" ──
   const populateCobrancaFields = useCallback(
     (tenantId: string, targetType: 'Inquilino' | 'Proprietário') => {
       setCobrancaTenantId(tenantId);
@@ -741,14 +871,12 @@ export default function FinancialView({
 
       const financials = calculateFinancials(tenant);
       const existing = getPaymentForCompetence(tenant);
-      const defaultDue =
-        existing?.dueDate ||
-        getDueDateForCompetence(filterComp, financials?.contract?.dueDay);
+      const fifthBusinessDue = getDueDateForCompetence(filterComp);
 
       if (targetType === 'Inquilino') {
         const savedTenantCharge = extractTenantCharge(existing);
         const overdue = isTenantOverdue(tenant, existing);
-        setCobrancaDueDate(savedTenantCharge?.dueDate || defaultDue);
+        setCobrancaDueDate(savedTenantCharge?.dueDate || fifthBusinessDue);
         setCobrancaBaseValue(savedTenantCharge?.baseValue ?? financials?.rent ?? 0);
         setCobrancaCondominio(
           savedTenantCharge?.condominio ?? financials?.property.condoValue ?? 0
@@ -761,22 +889,80 @@ export default function FinancialView({
         setCobrancaOutros(savedTenantCharge?.outros ?? 0);
         setCobrancaApplyPenalty(savedTenantCharge?.applyPenalty ?? overdue);
         setCobrancaLateMonths(savedTenantCharge?.lateMonths ?? (overdue ? 1 : 0));
-        setCobrancaBarcodeOrPix(savedTenantCharge?.barcodeOrPix ?? settings.pixKey ?? '');
+        setCobrancaBarcodeOrPix(
+          savedTenantCharge?.barcodeOrPix?.trim() || defaultBrokerPix
+        );
         setCobrancaNotes(savedTenantCharge?.notes || '');
       } else {
         const savedOwnerCharge = extractOwnerCharge(existing);
         const savedTenantCharge = extractTenantCharge(existing);
+        const preferTenant = Boolean(
+          savedTenantCharge &&
+            (!savedOwnerCharge ||
+              (savedTenantCharge.generatedAt || '') >= (savedOwnerCharge.generatedAt || ''))
+        );
+
         setCobrancaDueDate(savedOwnerCharge?.dueDate || new Date().toISOString().slice(0, 10));
         setCobrancaBaseValue(
-          savedOwnerCharge?.baseValue ??
-            savedTenantCharge?.baseValue ??
-            existing?.value ??
-            financials?.rent ??
-            0
+          preferTenant
+            ? savedTenantCharge?.baseValue ?? financials?.rent ?? 0
+            : savedOwnerCharge?.baseValue ??
+                savedTenantCharge?.baseValue ??
+                existing?.value ??
+                financials?.rent ??
+                0
         );
+        setCobrancaCondominio(
+          preferTenant
+            ? savedTenantCharge?.condominio ?? 0
+            : savedOwnerCharge?.condominio ??
+                savedTenantCharge?.condominio ??
+                financials?.property.condoValue ??
+                0
+        );
+        setCobrancaIptu(
+          preferTenant
+            ? savedTenantCharge?.iptu ?? 0
+            : savedOwnerCharge?.iptu ??
+                savedTenantCharge?.iptu ??
+                financials?.property.iptuValue ??
+                0
+        );
+        setCobrancaIptuInstallment(
+          (preferTenant
+            ? savedTenantCharge?.iptuInstallment
+            : savedOwnerCharge?.iptuInstallment) ||
+            savedTenantCharge?.iptuInstallment ||
+            ''
+        );
+        setCobrancaAgua(
+          preferTenant
+            ? savedTenantCharge?.agua ?? 0
+            : savedOwnerCharge?.agua ?? savedTenantCharge?.agua ?? 0
+        );
+        setCobrancaLuz(
+          preferTenant
+            ? savedTenantCharge?.luz ?? 0
+            : savedOwnerCharge?.luz ?? savedTenantCharge?.luz ?? 0
+        );
+        setCobrancaInternet(
+          preferTenant
+            ? savedTenantCharge?.internet ?? 0
+            : savedOwnerCharge?.internet ?? savedTenantCharge?.internet ?? 0
+        );
+        setCobrancaOutros(
+          preferTenant
+            ? savedTenantCharge?.outros ?? 0
+            : savedOwnerCharge?.outros ?? savedTenantCharge?.outros ?? 0
+        );
+        setOwnerRepassFlags({
+          ...(financials?.owner?.repassCharges || {}),
+          ...(savedOwnerCharge?.repassCharges || {}),
+        });
         setMaintenanceItems(existing?.maintenanceDeductions || []);
         setNewMaintDesc('');
-        setNewMaintVal('');
+        setNewMaintVal(0);
+
         const ownerPixOrBank =
           financials?.owner?.pix ||
           [financials?.owner?.bank, financials?.owner?.account].filter(Boolean).join(' - ') ||
@@ -795,7 +981,7 @@ export default function FinancialView({
       extractTenantCharge,
       extractOwnerCharge,
       isTenantOverdue,
-      settings.pixKey,
+      defaultBrokerPix,
     ]
   );
 
@@ -828,48 +1014,120 @@ export default function FinancialView({
       Number(cobrancaBaseValue || 0) * 0.01 * Number(cobrancaLateMonths || 0)
     : 0;
 
+  // Considera também um desconto digitado no campo caso a usuária salve direto sem clicar em "+ Adicionar"
+  const effectiveModalMaintItems = useMemo(() => {
+    if (cobrancaTargetType !== 'Proprietário' || !newMaintVal || newMaintVal <= 0) {
+      return maintenanceItems;
+    }
+    return [
+      ...maintenanceItems,
+      {
+        description: newMaintDesc.trim() || 'Outros',
+        value: Number(newMaintVal),
+      },
+    ];
+  }, [cobrancaTargetType, maintenanceItems, newMaintDesc, newMaintVal]);
+
   const modalMaintTotal = useMemo(
-    () => maintenanceItems.reduce((sum, i) => sum + (Number(i.value) || 0), 0),
-    [maintenanceItems]
+    () => effectiveModalMaintItems.reduce((sum, i) => sum + (Number(i.value) || 0), 0),
+    [effectiveModalMaintItems]
+  );
+
+  const modalChargesMap: Record<ChargeKey, number> = useMemo(
+    () => ({
+      condominio: Number(cobrancaCondominio || 0),
+      iptu: Number(cobrancaIptu || 0),
+      agua: Number(cobrancaAgua || 0),
+      luz: Number(cobrancaLuz || 0),
+      internet: Number(cobrancaInternet || 0),
+      outros: Number(cobrancaOutros || 0),
+    }),
+    [
+      cobrancaCondominio,
+      cobrancaIptu,
+      cobrancaAgua,
+      cobrancaLuz,
+      cobrancaInternet,
+      cobrancaOutros,
+    ]
   );
 
   const computedTenantCobrancaTotal =
     Number(cobrancaBaseValue || 0) +
-    Number(cobrancaCondominio || 0) +
-    Number(cobrancaIptu || 0) +
-    Number(cobrancaAgua || 0) +
-    Number(cobrancaLuz || 0) +
-    Number(cobrancaInternet || 0) +
-    Number(cobrancaOutros || 0) +
+    modalChargesMap.condominio +
+    modalChargesMap.iptu +
+    modalChargesMap.agua +
+    modalChargesMap.luz +
+    modalChargesMap.internet +
+    modalChargesMap.outros +
     computedMultaCobranca;
 
-  const computedOwnerAgencyFees = useMemo(() => {
-    if (!selectedCobrancaFinancials || !selectedCobrancaTenant) return 0;
-    const owner = selectedCobrancaFinancials.owner;
-    const adminFee = (Number(cobrancaBaseValue || 0) * (owner?.commission ?? 10)) / 100;
-    const ratio =
-      selectedCobrancaFinancials.grossForOwner > 0
-        ? selectedCobrancaFinancials.contractFeeCharged / selectedCobrancaFinancials.grossForOwner
-        : 0;
-    return adminFee + Number(cobrancaBaseValue || 0) * ratio;
-  }, [selectedCobrancaFinancials, selectedCobrancaTenant, cobrancaBaseValue]);
+  // Cálculos ao vivo no modal "Emitir Pagamento" (Proprietário)
+  const modalOwnerCalc = useMemo(() => {
+    const rentVal = Number(cobrancaBaseValue || 0);
+    const owner = selectedCobrancaFinancials?.owner;
+    const commissionPct = owner?.commission ?? 10;
+    const adminFee = (rentVal * commissionPct) / 100;
 
-  const computedOwnerNetCobranca =
-    Number(cobrancaBaseValue || 0) - computedOwnerAgencyFees - modalMaintTotal;
+    let contractFee = 0;
+    if (
+      selectedCobrancaFinancials &&
+      selectedCobrancaFinancials.rentForOwner > 0 &&
+      selectedCobrancaFinancials.contractFeeCharged > 0
+    ) {
+      const ratio =
+        selectedCobrancaFinancials.contractFeeCharged /
+        selectedCobrancaFinancials.rentForOwner;
+      contractFee = rentVal * ratio;
+    }
+
+    const totalAgencyFees = adminFee + contractFee;
+    const extraTotal = EXTRA_CHARGE_DEFS.reduce(
+      (s, d) => s + (modalChargesMap[d.key] || 0),
+      0
+    );
+    const grossCollected = rentVal + extraTotal;
+
+    const retainedTotal = EXTRA_CHARGE_DEFS.reduce((s, d) => {
+      const amt = modalChargesMap[d.key] || 0;
+      if (amt > 0 && !ownerRepassFlags[d.key]) return s + amt;
+      return s;
+    }, 0);
+
+    const netToOwner = grossCollected - totalAgencyFees - retainedTotal - modalMaintTotal;
+
+    return {
+      rentVal,
+      commissionPct,
+      adminFee,
+      contractFee,
+      totalAgencyFees,
+      extraTotal,
+      grossCollected,
+      retainedTotal,
+      netToOwner,
+    };
+  }, [
+    cobrancaBaseValue,
+    selectedCobrancaFinancials,
+    modalChargesMap,
+    ownerRepassFlags,
+    modalMaintTotal,
+  ]);
 
   const handleAddMaintenanceItem = () => {
-    const desc = newMaintDesc.trim();
-    const val = Number(newMaintVal);
-    if (!desc || isNaN(val) || val <= 0) {
-      toast.warning('Informe a descrição e o valor da despesa/manutenção.');
+    const val = Number(newMaintVal || 0);
+    if (isNaN(val) || val <= 0) {
+      toast.warning('Informe um valor em reais maior que zero para o desconto.');
       return;
     }
+    const desc = newMaintDesc.trim() || 'Outros';
     setMaintenanceItems(prev => [...prev, { description: desc, value: val }]);
     setNewMaintDesc('');
-    setNewMaintVal('');
+    setNewMaintVal(0);
   };
 
-  // ── Imprime o Aviso de Cobrança / Demonstrativo formatado em nova janela segura ──
+  // ── Imprime o Aviso de Cobrança (Inquilino) ou Demonstrativo de Pagamento (Proprietário) ──
   const printCobrancaDocument = (
     tenant: Tenant,
     financials: NonNullable<ReturnType<typeof calculateFinancials>>,
@@ -889,7 +1147,7 @@ export default function FinancialView({
     const isTenantDoc = targetType === 'Inquilino';
     const docTitle = isTenantDoc
       ? 'AVISO DE COBRANÇA DE LOCAÇÃO'
-      : 'DEMONSTRATIVO DE REPASSE AO PROPRIETÁRIO';
+      : 'DEMONSTRATIVO DE PAGAMENTO AO PROPRIETÁRIO';
     const partyLabel = isTenantDoc ? 'Locatário / Inquilino' : 'Locador / Proprietário';
     const partyName = escapeHtml(
       isTenantDoc ? tenant.name : financials.owner?.name || 'Proprietário'
@@ -903,28 +1161,28 @@ export default function FinancialView({
     const activeNotes = isTenantDoc ? tenantCharge?.notes : ownerCharge?.notes;
 
     const dueFormatted = escapeHtml(formatDateBR(activeDue));
-    const totalFormatted = escapeHtml(
-      activeTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })
-    );
+    const totalFormatted = escapeHtml(formatMoneyBR(activeTotal));
+
+    const ownerChargesForDoc: Record<ChargeKey, number> = {
+      condominio: Number(ownerCharge?.condominio || 0),
+      iptu: Number(ownerCharge?.iptu || 0),
+      agua: Number(ownerCharge?.agua || 0),
+      luz: Number(ownerCharge?.luz || 0),
+      internet: Number(ownerCharge?.internet || 0),
+      outros: Number(ownerCharge?.outros || 0),
+    };
+    const ownerFlagsForDoc: OwnerRepassCharges =
+      ownerCharge?.repassCharges || financials.effectiveRepassFlags;
+    const ownerRentForDoc = Number(ownerCharge?.baseValue || 0);
+    const ownerCommPct = financials.owner?.commission ?? 10;
+    const ownerAdminFeeForDoc = (ownerRentForDoc * ownerCommPct) / 100;
 
     const rowsHtml =
       isTenantDoc && tenantCharge
         ? [
-            [
-              'Aluguel Base',
-              `R$ ${Number(tenantCharge.baseValue || 0).toLocaleString('pt-BR', {
-                minimumFractionDigits: 2,
-              })}`,
-            ],
+            ['Aluguel Base', `R$ ${formatMoneyBR(tenantCharge.baseValue || 0)}`],
             ...(tenantCharge.condominio
-              ? [
-                  [
-                    'Condomínio',
-                    `R$ ${tenantCharge.condominio.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`,
-                  ],
-                ]
+              ? [['Condomínio', `R$ ${formatMoneyBR(tenantCharge.condominio)}`]]
               : []),
             ...(tenantCharge.iptu
               ? [
@@ -934,61 +1192,22 @@ export default function FinancialView({
                         ? ` (Parcela ${escapeHtml(tenantCharge.iptuInstallment)})`
                         : ''
                     }`,
-                    `R$ ${tenantCharge.iptu.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`,
+                    `R$ ${formatMoneyBR(tenantCharge.iptu)}`,
                   ],
                 ]
               : []),
             ...(tenantCharge.agua
-              ? [
-                  [
-                    'Água',
-                    `R$ ${tenantCharge.agua.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`,
-                  ],
-                ]
+              ? [['Água', `R$ ${formatMoneyBR(tenantCharge.agua)}`]]
               : []),
-            ...(tenantCharge.luz
-              ? [
-                  [
-                    'Luz',
-                    `R$ ${tenantCharge.luz.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`,
-                  ],
-                ]
-              : []),
+            ...(tenantCharge.luz ? [['Luz', `R$ ${formatMoneyBR(tenantCharge.luz)}`]] : []),
             ...(tenantCharge.internet
-              ? [
-                  [
-                    'Internet',
-                    `R$ ${tenantCharge.internet.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`,
-                  ],
-                ]
+              ? [['Internet', `R$ ${formatMoneyBR(tenantCharge.internet)}`]]
               : []),
             ...(tenantCharge.outros
-              ? [
-                  [
-                    'Outros Encargos',
-                    `R$ ${tenantCharge.outros.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`,
-                  ],
-                ]
+              ? [['Outros Encargos', `R$ ${formatMoneyBR(tenantCharge.outros)}`]]
               : []),
             ...(tenantCharge.multa
-              ? [
-                  [
-                    'Multa / Juros de Atraso',
-                    `R$ ${tenantCharge.multa.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`,
-                  ],
-                ]
+              ? [['Multa / Juros de Atraso', `R$ ${formatMoneyBR(tenantCharge.multa)}`]]
               : []),
           ]
             .map(
@@ -1000,27 +1219,46 @@ export default function FinancialView({
             .join('')
         : [
             [
-              `Aluguel Bruto (Inq. ${escapeHtml(tenant.name)})`,
-              `R$ ${Number(ownerCharge?.baseValue || 0).toLocaleString('pt-BR', {
-                minimumFractionDigits: 2,
-              })}`,
+              `(+) Aluguel (Inq. ${escapeHtml(tenant.name)})`,
+              `R$ ${formatMoneyBR(ownerRentForDoc)}`,
             ],
-            [
-              '(-) Taxas da Corretora',
-              `- R$ ${computedOwnerAgencyFees.toLocaleString('pt-BR', {
-                minimumFractionDigits: 2,
-              })}`,
-            ],
-            ...maintList.map(m => [
-              `(-) Despesa / Manutenção: ${escapeHtml(m.description)}`,
-              `- R$ ${m.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+            ...EXTRA_CHARGE_DEFS.filter(d => ownerChargesForDoc[d.key] > 0).map(d => [
+              `(+) ${
+                d.key === 'iptu' && ownerCharge?.iptuInstallment
+                  ? `IPTU (Parc. ${escapeHtml(ownerCharge.iptuInstallment)})`
+                  : d.label
+              } (cobrado do inquilino)`,
+              `R$ ${formatMoneyBR(ownerChargesForDoc[d.key])}`,
             ]),
+            [
+              `(-) Taxa de Administração (${ownerCommPct}% s/ aluguel)`,
+              `- R$ ${formatMoneyBR(ownerAdminFeeForDoc)}`,
+            ],
+            ...(modalOwnerCalc.contractFee > 0
+              ? [['(-) Taxa de Contrato', `- R$ ${formatMoneyBR(modalOwnerCalc.contractFee)}`]]
+              : []),
+            ...EXTRA_CHARGE_DEFS.filter(
+              d => ownerChargesForDoc[d.key] > 0 && !ownerFlagsForDoc[d.key]
+            ).map(d => [
+              `(-) ${
+                d.key === 'iptu' && ownerCharge?.iptuInstallment
+                  ? `IPTU (Parc. ${escapeHtml(ownerCharge.iptuInstallment)})`
+                  : d.label
+              } (pago pela Corretora)`,
+              `- R$ ${formatMoneyBR(ownerChargesForDoc[d.key])}`,
+            ]),
+            ...maintList
+              .filter(m => m.value > 0)
+              .map(m => [
+                `(-) ${escapeHtml(m.description)}`,
+                `- R$ ${formatMoneyBR(m.value)}`,
+              ]),
           ]
             .map(
               ([label, val]) =>
-                `<tr><td>${label}</td><td style="text-align:right;font-weight:700;">${escapeHtml(
-                  val
-                )}</td></tr>`
+                `<tr><td>${label}</td><td style="text-align:right;font-weight:700;${
+                  val.startsWith('-') ? 'color:#b91c1c;' : ''
+                }">${escapeHtml(val)}</td></tr>`
             )
             .join('');
 
@@ -1096,7 +1334,7 @@ export default function FinancialView({
         ? `<div class="pay-box">
             <div class="box-label" style="color:#92400e;">${
               isTenantDoc
-                ? 'Dados para Pagamento (Chave PIX / Instrução)'
+                ? 'Dados para Pagamento (Chave PIX)'
                 : 'Chave PIX / Conta Bancária do Proprietário'
             }</div>
             <div style="font-family:monospace;font-size:15px;font-weight:800;word-break:break-all;margin-top:4px;">${escapeHtml(
@@ -1117,7 +1355,7 @@ export default function FinancialView({
 
     <div class="total-bar">
       <span style="font-size:13px;text-transform:uppercase;letter-spacing:0.1em;">${
-        isTenantDoc ? 'Valor Total da Cobrança' : 'Valor Líquido a Repassar'
+        isTenantDoc ? 'Valor Total da Cobrança' : 'Valor Líquido a Pagar'
       }</span>
       <span style="font-size:28px;font-weight:900;">R$ ${totalFormatted}</span>
     </div>
@@ -1153,9 +1391,7 @@ export default function FinancialView({
     const safePropertyAddress = escapeHtml(receipt.propertyAddress);
     const safeCompetence = escapeHtml(receipt.competence);
     const safeDescription = escapeHtml(receipt.description);
-    const safeValue = escapeHtml(
-      receipt.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })
-    );
+    const safeValue = escapeHtml(formatMoneyBR(receipt.value));
 
     const html = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -1208,7 +1444,9 @@ export default function FinancialView({
 
     <div>
       <div class="details-row"><span style="color:#64748b;font-weight:700;">TIPO</span><span style="font-weight:700;">${
-        safeType === 'Inquilino' ? 'Recebimento de Aluguel (Inquilino)' : 'Repasse de Locação (Proprietário)'
+        safeType === 'Inquilino'
+          ? 'Recebimento de Locação (Inquilino)'
+          : 'Pagamento de Locação (Proprietário)'
       }</span></div>
       ${safePropertyAddress ? `<div class="details-row"><span style="color:#64748b;font-weight:700;">IMÓVEL</span><span style="font-weight:700;">${safePropertyAddress}</span></div>` : ''}
       ${safeCompetence ? `<div class="details-row"><span style="color:#64748b;font-weight:700;">COMPETÊNCIA</span><span style="font-weight:700;">${safeCompetence}</span></div>` : ''}
@@ -1220,7 +1458,9 @@ export default function FinancialView({
 
     <div style="display:flex;justify-content:flex-end;margin-top:28px;">
       <div class="total-box">
-        <div style="font-size:11px;text-transform:uppercase;letter-spacing:1.2px;opacity:0.85;">Valor Total Pago</div>
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:1.2px;opacity:0.85;">${
+          safeType === 'Inquilino' ? 'Valor Total Pago' : 'Valor Líquido Pago'
+        }</div>
         <div style="font-size:32px;font-weight:900;">R$ ${safeValue}</div>
       </div>
     </div>
@@ -1244,7 +1484,7 @@ export default function FinancialView({
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
 
-  // ── Salva os dados da Cobrança / Demonstrativo sem sobrescrever a outra parte ──
+  // ── Salva os dados da Cobrança (Inquilino) ou Pagamento (Proprietário) ──
   const handleSaveCobranca = async (shouldPrint: boolean) => {
     if (!selectedCobrancaTenant || !selectedCobrancaFinancials) {
       toast.warning('Selecione um inquilino/proprietário válido.');
@@ -1260,18 +1500,18 @@ export default function FinancialView({
         return;
       }
 
-      const dueUsed =
-        cobrancaDueDate ||
-        existingPayment?.dueDate ||
-        getDueDateForCompetence(filterComp, selectedCobrancaFinancials.contract?.dueDay);
-
+      const dueUsed = cobrancaDueDate || getDueDateForCompetence(filterComp);
       const prevTenantCharge = extractTenantCharge(existingPayment);
       const prevOwnerCharge = extractOwnerCharge(existingPayment);
+      const nowIso = new Date().toISOString();
+
+      const finalMaintItems = effectiveModalMaintItems;
+      const finalMaintTotal = Number(modalMaintTotal.toFixed(2));
 
       const nextTenantCharge: TenantChargeSnapshot | undefined =
         cobrancaTargetType === 'Inquilino'
           ? {
-              generatedAt: new Date().toISOString(),
+              generatedAt: nowIso,
               dueDate: dueUsed,
               baseValue: Number(cobrancaBaseValue || 0),
               condominio: Number(cobrancaCondominio || 0),
@@ -1284,7 +1524,7 @@ export default function FinancialView({
               multa: Number(computedMultaCobranca.toFixed(2)),
               lateMonths: Number(cobrancaLateMonths || 0),
               applyPenalty: cobrancaApplyPenalty,
-              barcodeOrPix: cobrancaBarcodeOrPix.trim(),
+              barcodeOrPix: cobrancaBarcodeOrPix.trim() || defaultBrokerPix,
               notes: cobrancaNotes.trim(),
               totalValue: Number(computedTenantCobrancaTotal.toFixed(2)),
             }
@@ -1293,12 +1533,20 @@ export default function FinancialView({
       const nextOwnerCharge: OwnerChargeSnapshot | undefined =
         cobrancaTargetType === 'Proprietário'
           ? {
-              generatedAt: new Date().toISOString(),
+              generatedAt: nowIso,
               dueDate: dueUsed,
               baseValue: Number(cobrancaBaseValue || 0),
+              condominio: Number(cobrancaCondominio || 0),
+              iptu: Number(cobrancaIptu || 0),
+              iptuInstallment: cobrancaIptuInstallment.trim(),
+              agua: Number(cobrancaAgua || 0),
+              luz: Number(cobrancaLuz || 0),
+              internet: Number(cobrancaInternet || 0),
+              outros: Number(cobrancaOutros || 0),
+              repassCharges: ownerRepassFlags,
               barcodeOrPix: cobrancaBarcodeOrPix.trim(),
               notes: cobrancaNotes.trim(),
-              totalValue: Number(computedOwnerNetCobranca.toFixed(2)),
+              totalValue: Number(modalOwnerCalc.netToOwner.toFixed(2)),
             }
           : prevOwnerCharge;
 
@@ -1311,13 +1559,21 @@ export default function FinancialView({
               ownerCharge: nextOwnerCharge,
             }
           : {
-              generatedAt: nextOwnerCharge?.generatedAt || new Date().toISOString(),
+              generatedAt: nextOwnerCharge?.generatedAt || nowIso,
               targetType: 'Proprietário',
               dueDate: nextOwnerCharge?.dueDate || dueUsed,
               baseValue: nextOwnerCharge?.baseValue ?? Number(cobrancaBaseValue || 0),
+              condominio: nextOwnerCharge?.condominio,
+              iptu: nextOwnerCharge?.iptu,
+              iptuInstallment: nextOwnerCharge?.iptuInstallment,
+              agua: nextOwnerCharge?.agua,
+              luz: nextOwnerCharge?.luz,
+              internet: nextOwnerCharge?.internet,
+              outros: nextOwnerCharge?.outros,
               barcodeOrPix: nextOwnerCharge?.barcodeOrPix,
               notes: nextOwnerCharge?.notes,
-              totalValue: nextOwnerCharge?.totalValue ?? Number(computedOwnerNetCobranca.toFixed(2)),
+              totalValue:
+                nextOwnerCharge?.totalValue ?? Number(modalOwnerCalc.netToOwner.toFixed(2)),
               tenantCharge: nextTenantCharge,
               ownerCharge: nextOwnerCharge,
             };
@@ -1327,7 +1583,9 @@ export default function FinancialView({
         contractId,
         competence: filterComp,
         dueDate:
-          cobrancaTargetType === 'Inquilino' ? dueUsed : existingPayment?.dueDate || dueUsed,
+          cobrancaTargetType === 'Inquilino'
+            ? dueUsed
+            : nextTenantCharge?.dueDate || getDueDateForCompetence(filterComp),
         value: Number(cobrancaBaseValue || 0),
         status: existingPayment?.status || 'Pendente',
         paymentDate: existingPayment?.paymentDate,
@@ -1341,11 +1599,11 @@ export default function FinancialView({
         ownerPaymentDate: existingPayment?.ownerPaymentDate,
         maintenanceDeductions:
           cobrancaTargetType === 'Proprietário'
-            ? maintenanceItems
+            ? finalMaintItems
             : existingPayment?.maintenanceDeductions,
         maintenanceTotal:
           cobrancaTargetType === 'Proprietário'
-            ? modalMaintTotal
+            ? finalMaintTotal
             : existingPayment?.maintenanceTotal,
         boletoDetails: combinedDetails,
         observations: existingPayment?.observations || '',
@@ -1354,7 +1612,7 @@ export default function FinancialView({
       const ok = await onPaymentUpdate(paymentPayload);
       if (ok === false) return;
 
-      // Se já existia um Recibo Gerado para esta competência, sincroniza os novos valores nele também
+      // Sincroniza recibos já gerados caso os valores sejam editados
       if (onUpdateReceipt) {
         const compFormatted = filterComp.split('-').reverse().join('/');
         if (cobrancaTargetType === 'Inquilino' && nextTenantCharge) {
@@ -1379,33 +1637,27 @@ export default function FinancialView({
             ownerReceiverName
           );
           if (existingOwnerRec) {
-            const maintReceiptLines =
-              maintenanceItems.length > 0
-                ? maintenanceItems
-                    .map(
-                      m =>
-                        `• (-) Despesa (${m.description}): R$ ${m.value.toLocaleString('pt-BR', {
-                          minimumFractionDigits: 2,
-                        })}`
-                    )
-                    .join('\n') + '\n'
-                : '';
+            const ownerLines = buildOwnerBreakdownTextLines({
+              rentValue: modalOwnerCalc.rentVal,
+              commissionPct: modalOwnerCalc.commissionPct,
+              adminFeeValue: modalOwnerCalc.adminFee,
+              contractFeeValue: modalOwnerCalc.contractFee,
+              iptuInstallment: cobrancaIptuInstallment.trim(),
+              charges: modalChargesMap,
+              repassFlags: ownerRepassFlags,
+              extraDeductions: finalMaintItems,
+              netValue: nextOwnerCharge.totalValue,
+            });
             await onUpdateReceipt({
               ...existingOwnerRec,
               value: nextOwnerCharge.totalValue,
               netValue: nextOwnerCharge.totalValue,
-              commission: computedOwnerAgencyFees,
-              description: `Demonstrativo do Repasse (${compFormatted}) — Inquilino: ${
+              commission: modalOwnerCalc.totalAgencyFees,
+              description: `Demonstrativo do Pagamento (${compFormatted}) — Inquilino: ${
                 selectedCobrancaTenant.name
-              }\n• Aluguel Bruto: R$ ${Number(cobrancaBaseValue || 0).toLocaleString('pt-BR', {
-                minimumFractionDigits: 2,
-              })}\n• (-) Taxas da Corretora: R$ ${computedOwnerAgencyFees.toLocaleString(
-                'pt-BR',
-                { minimumFractionDigits: 2 }
-              )}\n${maintReceiptLines}• (=) Valor Líquido Repassado: R$ ${nextOwnerCharge.totalValue.toLocaleString(
-                'pt-BR',
-                { minimumFractionDigits: 2 }
-              )}${nextOwnerCharge.notes ? `\n\nObservações: ${nextOwnerCharge.notes}` : ''}`,
+              }\n• ${ownerLines.join('\n• ')}${
+                nextOwnerCharge.notes ? `\n\nObservações: ${nextOwnerCharge.notes}` : ''
+              }`,
             });
           }
         }
@@ -1418,17 +1670,15 @@ export default function FinancialView({
           cobrancaTargetType,
           nextTenantCharge,
           nextOwnerCharge,
-          maintenanceItems
+          finalMaintItems
         );
       }
 
       setIsCobrancaModalOpen(false);
       toast.success(
-        `Cobrança de ${
-          cobrancaTargetType === 'Inquilino'
-            ? selectedCobrancaTenant.name
-            : selectedCobrancaFinancials.owner?.name || 'Proprietário'
-        } salva com sucesso!`
+        cobrancaTargetType === 'Inquilino'
+          ? `Cobrança de ${selectedCobrancaTenant.name} salva com sucesso!`
+          : `Pagamento de ${selectedCobrancaFinancials.owner?.name || 'Proprietário'} salvo com sucesso!`
       );
     } finally {
       setIsSavingCobranca(false);
@@ -1458,10 +1708,7 @@ export default function FinancialView({
         id: existingPayment?.id,
         contractId,
         competence: filterComp,
-        dueDate:
-          tCharge?.dueDate ||
-          existingPayment?.dueDate ||
-          getDueDateForCompetence(filterComp, financials.contract?.dueDay),
+        dueDate: tCharge?.dueDate || getDueDateForCompetence(filterComp),
         value: tCharge?.baseValue ?? financials.rent,
         status: 'Pago',
         paymentDate: existingPayment?.paymentDate || todayStr,
@@ -1515,7 +1762,7 @@ export default function FinancialView({
     }
   };
 
-  // ── DAR BAIXA / EMITIR RECIBO DE REPASSE (PROPRIETÁRIO) ──
+  // ── DAR BAIXA / EMITIR RECIBO DE PAGAMENTO (PROPRIETÁRIO) ──
   const handleOwnerBaixaAndReceipt = async (tenant: Tenant, openReceiptPreviewAfter = false) => {
     const financials = calculateFinancials(tenant);
     if (!financials) return;
@@ -1525,25 +1772,23 @@ export default function FinancialView({
       const existingPayment = getPaymentForCompetence(tenant);
       const contractId = await resolveValidContractId(tenant, existingPayment);
       if (!contractId) {
-        toast.error('Não foi possível vincular o contrato para registrar a baixa do repasse.');
+        toast.error('Não foi possível vincular o contrato para registrar a baixa do pagamento.');
         return;
       }
 
       const todayStr = new Date().toISOString().slice(0, 10);
       const maintList = existingPayment?.maintenanceDeductions || [];
       const maintTotal = financials.maintenanceTotal;
-      const grossValue = financials.grossForOwner;
-      const netValue = financials.netRepasse;
+      const netValue = Number(financials.netRepasse.toFixed(2));
       const oCharge = extractOwnerCharge(existingPayment);
+      const tCharge = extractTenantCharge(existingPayment);
 
       const updatedPayment: Omit<Payment, 'id'> & { id?: string } = {
         id: existingPayment?.id,
         contractId,
         competence: filterComp,
-        dueDate:
-          existingPayment?.dueDate ||
-          getDueDateForCompetence(filterComp, financials.contract?.dueDay),
-        value: grossValue,
+        dueDate: tCharge?.dueDate || getDueDateForCompetence(filterComp),
+        value: financials.rentForOwner,
         status: existingPayment?.status || 'Pendente',
         paymentDate: existingPayment?.paymentDate,
         paidValue: existingPayment?.paidValue,
@@ -1554,7 +1799,7 @@ export default function FinancialView({
         boletoDetails: existingPayment?.boletoDetails,
         observations:
           (existingPayment?.observations ? `${existingPayment.observations}\n` : '') +
-          `Repasse baixado em ${formatDateBR(todayStr)}`,
+          `Pagamento ao proprietário baixado em ${formatDateBR(todayStr)}`,
       };
 
       const ok = await onPaymentUpdate(updatedPayment);
@@ -1566,17 +1811,17 @@ export default function FinancialView({
 
       if (!targetReceipt) {
         const property = financials.property;
-        const maintReceiptLines =
-          maintList.length > 0
-            ? maintList
-                .map(
-                  m =>
-                    `• (-) Despesa (${m.description}): R$ ${m.value.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}`
-                )
-                .join('\n') + '\n'
-            : '';
+        const ownerLines = buildOwnerBreakdownTextLines({
+          rentValue: financials.rentForOwner,
+          commissionPct: financials.owner?.commission ?? 10,
+          adminFeeValue: financials.monthlyAdminFee,
+          contractFeeValue: financials.contractFeeCharged,
+          iptuInstallment: financials.iptuInstallment,
+          charges: financials.chargesChargedToTenant,
+          repassFlags: financials.effectiveRepassFlags,
+          extraDeductions: maintList,
+          netValue,
+        });
 
         const receiptPayload: Receipt = {
           id: createTempId(),
@@ -1595,24 +1840,11 @@ export default function FinancialView({
           status: 'Emitido',
           tenantName: tenant.name,
           ownerName: ownerReceiverName,
-          description: `Demonstrativo do Repasse (${compFormatted}) — Inquilino: ${
+          description: `Demonstrativo do Pagamento (${compFormatted}) — Inquilino: ${
             tenant.name
-          }\n• Aluguel Bruto: R$ ${grossValue.toLocaleString('pt-BR', {
-            minimumFractionDigits: 2,
-          })}\n• (-) Taxa de Administração: R$ ${financials.monthlyAdminFee.toLocaleString(
-            'pt-BR',
-            { minimumFractionDigits: 2 }
-          )}\n${
-            financials.contractFeeCharged > 0
-              ? `• (-) Taxa de Contrato: R$ ${financials.contractFeeCharged.toLocaleString(
-                  'pt-BR',
-                  { minimumFractionDigits: 2 }
-                )}\n`
-              : ''
-          }${maintReceiptLines}• (=) Valor Líquido Repassado: R$ ${netValue.toLocaleString(
-            'pt-BR',
-            { minimumFractionDigits: 2 }
-          )}${oCharge?.notes ? `\n\nObservações: ${oCharge.notes}` : ''}`,
+          }\n• ${ownerLines.join('\n• ')}${
+            oCharge?.notes ? `\n\nObservações: ${oCharge.notes}` : ''
+          }`,
         };
         const saved = await onAddReceipt(receiptPayload);
         targetReceipt = saved || receiptPayload;
@@ -1622,7 +1854,7 @@ export default function FinancialView({
         setViewingReceipt(targetReceipt);
       }
 
-      toast.success(`Repasse para ${ownerReceiverName} baixado e Recibo gerado!`);
+      toast.success(`Pagamento para ${ownerReceiverName} baixado e Recibo gerado!`);
     } finally {
       setProcessingId(null);
     }
@@ -1659,7 +1891,7 @@ export default function FinancialView({
 
   const handleUndoRepasse = async (tenant: Tenant) => {
     const confirmed = await confirm(
-      `Tem certeza que deseja desfazer a baixa do repasse do proprietário de ${tenant.name}? O recibo gerado será removido.`
+      `Tem certeza que deseja desfazer a baixa do pagamento do proprietário de ${tenant.name}? O recibo gerado será removido.`
     );
     if (!confirmed) return;
 
@@ -1684,7 +1916,7 @@ export default function FinancialView({
         ownerPaymentDate: undefined,
         boletoDetails: payment.boletoDetails,
       });
-      if (ok !== false) toast.info('Baixa de repasse desfeita com sucesso.');
+      if (ok !== false) toast.info('Baixa de pagamento desfeita com sucesso.');
     }
   };
 
@@ -1701,9 +1933,9 @@ export default function FinancialView({
       receipt.competence || '-'
     }\n• Pagador: ${receipt.payer}\n• Recebedor: ${receipt.receiver}${
       receipt.propertyAddress ? `\n• Imóvel: ${receipt.propertyAddress}` : ''
-    }\n• *Valor Total Pago: R$ ${receipt.value.toLocaleString('pt-BR', {
-      minimumFractionDigits: 2,
-    })}*${receipt.description ? `\n\n${receipt.description}` : ''}`;
+    }\n• *Valor Pago: R$ ${formatMoneyBR(receipt.value)}*${
+      receipt.description ? `\n\n${receipt.description}` : ''
+    }`;
 
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
   };
@@ -1714,7 +1946,7 @@ export default function FinancialView({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Financeiro</h1>
           <p className="text-sm text-text-muted">
-            Emissão de cobranças, envio de lembretes, baixa de pagamentos e recibos gerados
+            Emissão de cobranças e pagamentos, envio de informações, baixa e recibos gerados
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1738,7 +1970,8 @@ export default function FinancialView({
             }
             className="px-4 py-2.5 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl text-xs sm:text-sm font-bold hover:opacity-95 transition-all flex items-center gap-2 shadow-md shadow-primary/20"
           >
-            <FileText size={16} /> Emitir Cobrança
+            <FileText size={16} />{' '}
+            {activeTab === 'tenants' ? 'Emitir Cobrança' : 'Emitir Pagamento'}
           </button>
         </div>
       </div>
@@ -1849,7 +2082,7 @@ export default function FinancialView({
 
       <div className="bg-surface border border-border rounded-xl overflow-hidden">
         <div className="overflow-x-auto custom-scrollbar">
-          <table className="w-full text-left border-separate border-spacing-0 min-w-[1220px]">
+          <table className="w-full text-left border-separate border-spacing-0 min-w-[1250px]">
             <thead>
               <tr className="bg-surface2 border-b border-border">
                 {activeTab === 'tenants' ? (
@@ -1861,7 +2094,7 @@ export default function FinancialView({
                       Valor Cobrança
                     </th>
                     <th className="px-6 py-4 text-xs font-bold uppercase text-text-muted border-b border-border">
-                      Vencimento
+                      Vencimento (5º Dia Útil)
                     </th>
                     <th className="px-6 py-4 text-xs font-bold uppercase text-text-muted border-b border-border">
                       Status
@@ -1876,13 +2109,13 @@ export default function FinancialView({
                       Cód. / Proprietário / Imóvel
                     </th>
                     <th className="px-6 py-4 text-xs font-bold uppercase text-text-muted border-b border-border">
-                      Bruto
+                      Cobrado (Bruto)
                     </th>
                     <th className="px-6 py-4 text-xs font-bold uppercase text-text-muted border-b border-border">
-                      Taxas / Manut.
+                      Descontos / Retenções
                     </th>
                     <th className="px-6 py-4 text-xs font-bold uppercase text-text-muted border-b border-border">
-                      Líquido Repasse
+                      Líquido Pagamento
                     </th>
                     <th className="px-6 py-4 text-xs font-bold uppercase text-text-muted border-b border-border">
                       Pagto Inq.
@@ -1923,9 +2156,7 @@ export default function FinancialView({
                         const hasTenantCharge = Boolean(savedTenantCharge);
                         const existingReceipt = findTenantReceiptForCompetence(tenant);
                         const dueDate =
-                          savedTenantCharge?.dueDate ||
-                          currentPayment?.dueDate ||
-                          getDueDateForCompetence(filterComp, financials.contract?.dueDay);
+                          savedTenantCharge?.dueDate || getDueDateForCompetence(filterComp);
                         const isProcessing = processingId === `tenant-${tenant.id}`;
 
                         return (
@@ -1950,18 +2181,12 @@ export default function FinancialView({
                             </td>
                             <td className="px-6 py-4 border-b border-border">
                               <div className="text-sm font-bold text-primary">
-                                R${' '}
-                                {financials.tenantChargeTotal.toLocaleString('pt-BR', {
-                                  minimumFractionDigits: 2,
-                                })}
+                                R$ {formatMoneyBR(financials.tenantChargeTotal)}
                               </div>
                               {hasTenantCharge &&
                                 financials.tenantChargeTotal !== financials.rent && (
                                   <div className="text-[0.65rem] text-text-muted">
-                                    Aluguel base: R${' '}
-                                    {financials.rent.toLocaleString('pt-BR', {
-                                      minimumFractionDigits: 2,
-                                    })}
+                                    Aluguel base: R$ {formatMoneyBR(financials.rent)}
                                   </div>
                                 )}
                             </td>
@@ -1998,15 +2223,11 @@ export default function FinancialView({
                                   href={buildTenantWhatsAppUrl(tenant, financials, currentPayment)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  title={
-                                    isPaid
-                                      ? 'Enviar confirmação pelo WhatsApp'
-                                      : 'Enviar lembrete com os dados da cobrança pelo WhatsApp'
-                                  }
+                                  title="Enviar informações da cobrança pelo WhatsApp"
                                   className="flex items-center gap-1.5 px-2.5 py-1.5 bg-success/10 border border-success/25 text-success rounded-lg hover:bg-success hover:text-white font-bold text-[0.65rem] transition-all"
                                 >
                                   <Send size={13} />
-                                  {isPaid ? 'Comprovante' : 'Enviar Lembrete'}
+                                  Enviar Informações
                                 </a>
 
                                 {existingReceipt ? (
@@ -2085,7 +2306,7 @@ export default function FinancialView({
                                 </span>
                                 {hasOwnerCharge && (
                                   <span className="px-2 py-0.5 rounded-full bg-info/15 border border-info/30 text-info text-[0.58rem] font-black uppercase">
-                                    Cobrança/Repasse Salvo
+                                    Pagamento Salvo
                                   </span>
                                 )}
                               </div>
@@ -2093,37 +2314,43 @@ export default function FinancialView({
                                 {financials.property.address} · Inq. {tenant.name}
                               </div>
                             </td>
-                            <td className="px-6 py-4 text-sm font-bold text-text-soft border-b border-border group-hover/row:bg-surface2 transition-colors">
-                              R${' '}
-                              {financials.grossForOwner.toLocaleString('pt-BR', {
-                                minimumFractionDigits: 2,
-                              })}
+                            <td className="px-6 py-4 border-b border-border group-hover/row:bg-surface2 transition-colors">
+                              <div className="text-sm font-bold text-text-soft">
+                                R$ {formatMoneyBR(financials.grossForOwner)}
+                              </div>
+                              {financials.extraChargesTotal > 0 && (
+                                <div className="text-[0.64rem] text-text-muted mt-0.5">
+                                  Aluguel R$ {formatMoneyBR(financials.rentForOwner)} + Encargos R${' '}
+                                  {formatMoneyBR(financials.extraChargesTotal)}
+                                </div>
+                              )}
                             </td>
-                            <td className="px-6 py-4 text-xs text-danger font-bold border-b border-border group-hover/row:bg-surface2 transition-colors">
+                            <td className="px-6 py-4 text-xs text-danger font-bold border-b border-border group-hover/row:bg-surface2 transition-colors space-y-0.5">
                               <div>
-                                - R${' '}
-                                {financials.totalAgencyFees.toLocaleString('pt-BR', {
-                                  minimumFractionDigits: 2,
-                                })}{' '}
+                                - R$ {formatMoneyBR(financials.totalAgencyFees)}{' '}
                                 <span className="text-[0.6rem] text-text-muted font-normal">
-                                  (taxas)
+                                  (taxa adm.)
                                 </span>
                               </div>
+                              {financials.retainedChargesTotal > 0 && (
+                                <div className="text-danger/90 text-[0.68rem]">
+                                  - R$ {formatMoneyBR(financials.retainedChargesTotal)}{' '}
+                                  <span className="text-[0.6rem] text-text-muted font-normal">
+                                    (encargos retidos)
+                                  </span>
+                                </div>
+                              )}
                               {financials.maintenanceTotal > 0 && (
                                 <div className="text-warning text-[0.68rem]">
-                                  - R${' '}
-                                  {financials.maintenanceTotal.toLocaleString('pt-BR', {
-                                    minimumFractionDigits: 2,
-                                  })}{' '}
-                                  (manut.)
+                                  - R$ {formatMoneyBR(financials.maintenanceTotal)}{' '}
+                                  <span className="text-[0.6rem] text-text-muted font-normal">
+                                    (outros/desp.)
+                                  </span>
                                 </div>
                               )}
                             </td>
                             <td className="px-6 py-4 text-sm font-black text-success border-b border-border group-hover/row:bg-surface2 transition-colors">
-                              R${' '}
-                              {financials.netRepasse.toLocaleString('pt-BR', {
-                                minimumFractionDigits: 2,
-                              })}
+                              R$ {formatMoneyBR(financials.netRepasse)}
                             </td>
                             <td className="px-6 py-4 text-xs border-b border-border group-hover/row:bg-surface2 transition-colors">
                               {isPaidByTenant ? (
@@ -2139,7 +2366,7 @@ export default function FinancialView({
                                 <button
                                   type="button"
                                   onClick={() => openCobrancaModal('Proprietário', tenant)}
-                                  title="Lançar manutenções ou imprimir demonstrativo de repasse"
+                                  title="Configurar encargos, descontos e imprimir demonstrativo de pagamento"
                                   className={`flex items-center gap-1.5 px-2.5 py-1.5 border rounded-lg font-bold text-[0.65rem] transition-all ${
                                     hasOwnerCharge
                                       ? 'bg-primary/10 border-primary/35 text-primary hover:bg-primary hover:text-white'
@@ -2147,25 +2374,25 @@ export default function FinancialView({
                                   }`}
                                 >
                                   <FileText size={13} />
-                                  {hasOwnerCharge ? 'Editar Repasse' : 'Emitir Cobrança'}
+                                  {hasOwnerCharge ? 'Editar Pagamento' : 'Emitir Pagamento'}
                                 </button>
 
                                 <a
                                   href={buildOwnerWhatsAppUrl(tenant, financials, currentPayment)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  title="Enviar lembrete / demonstrativo ao proprietário no WhatsApp"
+                                  title="Enviar informações do pagamento ao proprietário no WhatsApp"
                                   className="flex items-center gap-1.5 px-2.5 py-1.5 bg-success/10 border border-success/25 text-success rounded-lg hover:bg-success hover:text-white font-bold text-[0.65rem] transition-all"
                                 >
                                   <MessageCircle size={13} />
-                                  Enviar Lembrete
+                                  Enviar Informações
                                 </a>
 
                                 {existingOwnerReceipt ? (
                                   <button
                                     type="button"
                                     onClick={() => setViewingReceipt(existingOwnerReceipt)}
-                                    title="Clique para visualizar e imprimir o recibo de repasse gerado"
+                                    title="Clique para visualizar e imprimir o recibo de pagamento gerado"
                                     className="flex items-center gap-1.5 px-2.5 py-1.5 bg-success/15 border border-success/35 text-success rounded-lg font-bold text-[0.65rem] hover:bg-success hover:text-white transition-all"
                                   >
                                     <FileCheck2 size={13} />
@@ -2176,7 +2403,7 @@ export default function FinancialView({
                                     type="button"
                                     disabled={isProcessing}
                                     onClick={() => handleOwnerBaixaAndReceipt(tenant, true)}
-                                    title="Dá baixa no repasse e exibe o recibo gerado"
+                                    title="Dá baixa no pagamento e exibe o recibo gerado"
                                     className="flex items-center gap-1.5 px-2.5 py-1.5 bg-primary/15 border border-primary/35 text-primary rounded-lg font-bold text-[0.65rem] hover:bg-primary hover:text-white transition-all disabled:opacity-60"
                                   >
                                     <ReceiptIcon size={13} />
@@ -2189,7 +2416,7 @@ export default function FinancialView({
                                     type="button"
                                     onClick={() => handleUndoRepasse(tenant)}
                                     className="p-1.5 bg-danger/10 text-danger rounded-lg hover:bg-danger/20 transition-all"
-                                    title="Desfazer Baixa do Repasse"
+                                    title="Desfazer Baixa do Pagamento"
                                   >
                                     <RotateCcw size={14} />
                                   </button>
@@ -2218,7 +2445,7 @@ export default function FinancialView({
         </div>
       </div>
 
-      {/* ── MODAL: VISUALIZAÇÃO DO RECIBO GERADO (AO CLICAR EM "RECIBO GERADO") ── */}
+      {/* ── MODAL: VISUALIZAÇÃO DO RECIBO GERADO ── */}
       {viewingReceipt && (
         <Modal
           title={`Recibo Gerado — Nº ${viewingReceipt.number}`}
@@ -2227,10 +2454,12 @@ export default function FinancialView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-[0.65rem] font-bold uppercase tracking-wider text-text-muted">
-                  Valor Total Pago
+                  {viewingReceipt.type === 'Inquilino'
+                    ? 'Valor Total Pago'
+                    : 'Valor Líquido Pago'}
                 </div>
                 <div className="text-2xl font-black text-success">
-                  R$ {viewingReceipt.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  R$ {formatMoneyBR(viewingReceipt.value)}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -2247,7 +2476,7 @@ export default function FinancialView({
                   rel="noopener noreferrer"
                   className="px-4 py-2.5 bg-success/15 border border-success/35 text-success rounded-xl text-xs sm:text-sm font-bold hover:bg-success hover:text-white transition-all flex items-center gap-2"
                 >
-                  <MessageCircle size={15} /> Enviar no WhatsApp
+                  <MessageCircle size={15} /> Enviar Informações
                 </a>
                 <button
                   type="button"
@@ -2311,10 +2540,14 @@ export default function FinancialView({
         </Modal>
       )}
 
-      {/* ── MODAL UNIFICADO: EMITIR COBRANÇA (INQUILINO OU PROPRIETÁRIO) ── */}
+      {/* ── MODAL UNIFICADO: EMITIR COBRANÇA (INQUILINO) / EMITIR PAGAMENTO (PROPRIETÁRIO) ── */}
       {isCobrancaModalOpen && (
         <Modal
-          title="Emitir Cobrança do Mês"
+          title={
+            cobrancaTargetType === 'Inquilino'
+              ? 'Emitir Cobrança do Mês'
+              : 'Emitir Pagamento ao Proprietário'
+          }
           onClose={() => setIsCobrancaModalOpen(false)}
           footer={
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2322,14 +2555,15 @@ export default function FinancialView({
                 <div className="text-[0.65rem] font-bold uppercase tracking-wider text-text-muted">
                   {cobrancaTargetType === 'Inquilino'
                     ? 'Valor Total da Cobrança'
-                    : 'Valor Líquido do Repasse'}
+                    : 'Valor Líquido a Pagar'}
                 </div>
                 <div className="text-2xl font-black text-primary">
                   R${' '}
-                  {(cobrancaTargetType === 'Inquilino'
-                    ? computedTenantCobrancaTotal
-                    : computedOwnerNetCobranca
-                  ).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  {formatMoneyBR(
+                    cobrancaTargetType === 'Inquilino'
+                      ? computedTenantCobrancaTotal
+                      : modalOwnerCalc.netToOwner
+                  )}
                 </div>
               </div>
               <div className="flex flex-wrap justify-end gap-2.5">
@@ -2346,7 +2580,11 @@ export default function FinancialView({
                   onClick={() => handleSaveCobranca(false)}
                   className="px-4 py-2.5 bg-surface2 border border-primary/40 text-primary rounded-xl font-bold text-xs sm:text-sm hover:bg-primary/10 transition-all disabled:opacity-50"
                 >
-                  {isSavingCobranca ? 'Salvando...' : 'Salvar Cobrança'}
+                  {isSavingCobranca
+                    ? 'Salvando...'
+                    : cobrancaTargetType === 'Inquilino'
+                    ? 'Salvar Cobrança'
+                    : 'Salvar Pagamento'}
                 </button>
                 <button
                   type="button"
@@ -2355,7 +2593,11 @@ export default function FinancialView({
                   className="px-5 py-2.5 bg-gradient-to-br from-primary to-primary-dark text-white rounded-xl font-bold text-xs sm:text-sm shadow-md shadow-primary/20 hover:opacity-95 transition-all flex items-center gap-2 disabled:opacity-50"
                 >
                   <Printer size={15} />
-                  {isSavingCobranca ? 'Gerando...' : 'Salvar e Imprimir Cobrança'}
+                  {isSavingCobranca
+                    ? 'Gerando...'
+                    : cobrancaTargetType === 'Inquilino'
+                    ? 'Salvar e Imprimir Cobrança'
+                    : 'Salvar e Imprimir Pagamento'}
                 </button>
               </div>
             </div>
@@ -2383,7 +2625,7 @@ export default function FinancialView({
                 >
                   {tType === 'Inquilino'
                     ? 'Cobrança para Inquilino'
-                    : 'Demonstrativo para Proprietário'}
+                    : 'Pagamento para Proprietário'}
                 </button>
               ))}
             </div>
@@ -2421,31 +2663,28 @@ export default function FinancialView({
               <>
                 {cobrancaTargetType === 'Inquilino' ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <FormField
-                      label="Valor do Aluguel Base (R$) *"
-                      type="number"
+                    <CurrencyField
+                      label="Valor do Aluguel *"
                       value={cobrancaBaseValue}
-                      onChange={e => setCobrancaBaseValue(Number(e.target.value || 0))}
+                      onValueChange={setCobrancaBaseValue}
                     />
                     <FormField
-                      label="Data de Vencimento *"
+                      label="Data de Vencimento (5º Dia Útil) *"
                       type="date"
                       value={cobrancaDueDate}
                       onChange={e => setCobrancaDueDate(e.target.value)}
                     />
-                    <FormField
-                      label="Condomínio (R$)"
-                      type="number"
+                    <CurrencyField
+                      label="Condomínio"
                       value={cobrancaCondominio}
-                      onChange={e => setCobrancaCondominio(Number(e.target.value || 0))}
+                      onValueChange={setCobrancaCondominio}
                     />
                     <div className="flex gap-2">
                       <div className="flex-1">
-                        <FormField
-                          label="IPTU (R$)"
-                          type="number"
+                        <CurrencyField
+                          label="IPTU"
                           value={cobrancaIptu}
-                          onChange={e => setCobrancaIptu(Number(e.target.value || 0))}
+                          onValueChange={setCobrancaIptu}
                         />
                       </div>
                       <div className="w-24">
@@ -2457,29 +2696,25 @@ export default function FinancialView({
                         />
                       </div>
                     </div>
-                    <FormField
-                      label="Água (R$)"
-                      type="number"
+                    <CurrencyField
+                      label="Água"
                       value={cobrancaAgua}
-                      onChange={e => setCobrancaAgua(Number(e.target.value || 0))}
+                      onValueChange={setCobrancaAgua}
                     />
-                    <FormField
-                      label="Luz (R$)"
-                      type="number"
+                    <CurrencyField
+                      label="Luz"
                       value={cobrancaLuz}
-                      onChange={e => setCobrancaLuz(Number(e.target.value || 0))}
+                      onValueChange={setCobrancaLuz}
                     />
-                    <FormField
-                      label="Internet (R$)"
-                      type="number"
+                    <CurrencyField
+                      label="Internet"
                       value={cobrancaInternet}
-                      onChange={e => setCobrancaInternet(Number(e.target.value || 0))}
+                      onValueChange={setCobrancaInternet}
                     />
-                    <FormField
-                      label="Outros Encargos (R$)"
-                      type="number"
+                    <CurrencyField
+                      label="Outros"
                       value={cobrancaOutros}
-                      onChange={e => setCobrancaOutros(Number(e.target.value || 0))}
+                      onValueChange={setCobrancaOutros}
                     />
 
                     <div className="sm:col-span-2 space-y-3">
@@ -2498,7 +2733,8 @@ export default function FinancialView({
                         <FormField
                           label="Meses em Atraso"
                           type="number"
-                          value={cobrancaLateMonths}
+                          value={cobrancaLateMonths || ''}
+                          placeholder="1"
                           onChange={e => setCobrancaLateMonths(Number(e.target.value || 0))}
                         />
                       )}
@@ -2507,71 +2743,112 @@ export default function FinancialView({
                 ) : (
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <FormField
-                        label="Aluguel Bruto Base (R$) *"
-                        type="number"
+                      <CurrencyField
+                        label="Valor do Aluguel Cobrado *"
                         value={cobrancaBaseValue}
-                        onChange={e => setCobrancaBaseValue(Number(e.target.value || 0))}
+                        onValueChange={setCobrancaBaseValue}
                       />
                       <FormField
-                        label="Data Prevista do Repasse *"
+                        label="Data Prevista do Pagamento *"
                         type="date"
                         value={cobrancaDueDate}
                         onChange={e => setCobrancaDueDate(e.target.value)}
                       />
                     </div>
 
-                    <div className="p-3.5 bg-surface2 border border-border rounded-xl flex justify-between items-center text-xs">
-                      <span className="text-text-muted font-bold uppercase">
-                        (-) Taxas da Corretora ({selectedCobrancaFinancials.owner?.commission ?? 10}
-                        %)
-                      </span>
-                      <span className="font-black text-danger">
-                        - R${' '}
-                        {computedOwnerAgencyFees.toLocaleString('pt-BR', {
-                          minimumFractionDigits: 2,
+                    {/* Encargos puxados automaticamente da cobrança do inquilino + opção de repassar ou reter */}
+                    <div className="p-4 bg-surface2 border border-border rounded-2xl space-y-3">
+                      <div>
+                        <div className="text-xs font-bold uppercase tracking-wider text-primary">
+                          Encargos Cobrados do Inquilino (Repasse x Retenção pela Corretora)
+                        </div>
+                        <p className="text-[0.68rem] text-text-muted mt-0.5 leading-relaxed">
+                          Valores puxados automaticamente da cobrança do inquilino. Marque{' '}
+                          <strong>Repassar ao Proprietário</strong> quando o proprietário recebe o valor; deixe desmarcado quando a corretora retém o valor para pagar a conta/administradora.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {(
+                          [
+                            ['condominio', 'Condomínio', cobrancaCondominio, setCobrancaCondominio],
+                            ['iptu', 'IPTU', cobrancaIptu, setCobrancaIptu],
+                            ['agua', 'Água', cobrancaAgua, setCobrancaAgua],
+                            ['luz', 'Luz', cobrancaLuz, setCobrancaLuz],
+                            ['internet', 'Internet', cobrancaInternet, setCobrancaInternet],
+                            ['outros', 'Outros', cobrancaOutros, setCobrancaOutros],
+                          ] as const
+                        ).map(([key, lbl, val, setter]) => {
+                          const isRepassed = Boolean(ownerRepassFlags[key]);
+                          return (
+                            <div
+                              key={key}
+                              className="p-3 bg-surface border border-border rounded-xl space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[0.7rem] font-bold uppercase text-text-muted">
+                                  {lbl}
+                                </span>
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={isRepassed}
+                                    onChange={e =>
+                                      setOwnerRepassFlags(prev => ({
+                                        ...prev,
+                                        [key]: e.target.checked,
+                                      }))
+                                    }
+                                    className="w-3.5 h-3.5 accent-primary cursor-pointer"
+                                  />
+                                  <span
+                                    className={`text-[0.65rem] font-bold ${
+                                      isRepassed ? 'text-success' : 'text-text-muted'
+                                    }`}
+                                  >
+                                    {isRepassed
+                                      ? 'Repassar ao Proprietário'
+                                      : 'Retido pela Corretora'}
+                                  </span>
+                                </label>
+                              </div>
+                              <CurrencyField value={val} onValueChange={setter} />
+                            </div>
+                          );
                         })}
-                      </span>
+                      </div>
                     </div>
 
+                    {/* Outros descontos específicos do proprietário (ex: Fundo de Reserva, Manutenções) */}
                     <div className="p-4 bg-surface2 border border-border rounded-2xl space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="text-xs font-bold uppercase tracking-wider text-warning flex items-center gap-1.5">
-                          <Wrench size={14} /> Despesas / Manutenções do Imóvel (Opcional)
+                          <Wrench size={14} /> Outros Descontos do Proprietário (Ex: Fundo de Reserva, Manutenção)
                         </div>
                         {modalMaintTotal > 0 && (
                           <span className="text-xs font-black text-danger">
-                            - R${' '}
-                            {modalMaintTotal.toLocaleString('pt-BR', {
-                              minimumFractionDigits: 2,
-                            })}
+                            - R$ {formatMoneyBR(modalMaintTotal)}
                           </span>
                         )}
                       </div>
 
-                      <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
                         <input
                           type="text"
                           value={newMaintDesc}
                           onChange={e => setNewMaintDesc(e.target.value)}
-                          placeholder="Descrição (ex: Reparo hidráulico, pintura...)"
-                          className="flex-1 px-3 py-2 bg-surface border border-border rounded-xl text-xs"
+                          placeholder="Descrição (ex: Outros - Fundo de Reserva, Reparo...)"
+                          className="flex-1 px-3 py-3 bg-surface border border-border rounded-xl text-xs outline-none focus:border-primary"
                         />
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={newMaintVal}
-                          onChange={e => setNewMaintVal(e.target.value)}
-                          placeholder="Valor R$"
-                          className="w-full sm:w-28 px-3 py-2 bg-surface border border-border rounded-xl text-xs"
-                        />
+                        <div className="w-full sm:w-40">
+                          <CurrencyField value={newMaintVal} onValueChange={setNewMaintVal} />
+                        </div>
                         <button
                           type="button"
                           onClick={handleAddMaintenanceItem}
-                          className="px-3.5 py-2 bg-surface border border-border hover:border-primary rounded-xl text-xs font-bold shrink-0"
+                          className="px-3.5 py-3 bg-surface border border-border hover:border-primary rounded-xl text-xs font-bold shrink-0 transition-all"
                         >
-                          + Abater
+                          + Descontar
                         </button>
                       </div>
 
@@ -2585,10 +2862,7 @@ export default function FinancialView({
                               <span className="font-semibold">{item.description}</span>
                               <div className="flex items-center gap-3">
                                 <span className="font-bold text-danger">
-                                  - R${' '}
-                                  {item.value.toLocaleString('pt-BR', {
-                                    minimumFractionDigits: 2,
-                                  })}
+                                  - R$ {formatMoneyBR(item.value)}
                                 </span>
                                 <button
                                   type="button"
@@ -2605,18 +2879,73 @@ export default function FinancialView({
                         </div>
                       )}
                     </div>
+
+                    {/* Resumo ao vivo da composição do pagamento do proprietário */}
+                    <div className="p-4 bg-surface2 border border-primary/25 rounded-2xl space-y-1.5 text-xs">
+                      <div className="text-[0.68rem] font-black uppercase tracking-wider text-primary mb-2">
+                        Resumo do Demonstrativo / Recibo de Pagamento
+                      </div>
+                      <div className="flex justify-between">
+                        <span>(+) Aluguel cobrado do inquilino</span>
+                        <span className="font-bold">R$ {formatMoneyBR(modalOwnerCalc.rentVal)}</span>
+                      </div>
+                      {EXTRA_CHARGE_DEFS.filter(d => modalChargesMap[d.key] > 0).map(d => (
+                        <div key={`add-${d.key}`} className="flex justify-between">
+                          <span>(+) {d.label} cobrado do inquilino</span>
+                          <span className="font-bold">
+                            R$ {formatMoneyBR(modalChargesMap[d.key])}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between text-danger">
+                        <span>
+                          (-) Taxa de Administração ({modalOwnerCalc.commissionPct}% s/ aluguel)
+                        </span>
+                        <span className="font-bold">
+                          - R$ {formatMoneyBR(modalOwnerCalc.adminFee)}
+                        </span>
+                      </div>
+                      {modalOwnerCalc.contractFee > 0 && (
+                        <div className="flex justify-between text-danger">
+                          <span>(-) Taxa de Contrato</span>
+                          <span className="font-bold">
+                            - R$ {formatMoneyBR(modalOwnerCalc.contractFee)}
+                          </span>
+                        </div>
+                      )}
+                      {EXTRA_CHARGE_DEFS.filter(
+                        d => modalChargesMap[d.key] > 0 && !ownerRepassFlags[d.key]
+                      ).map(d => (
+                        <div key={`ret-${d.key}`} className="flex justify-between text-danger">
+                          <span>(-) {d.label} (pago pela Corretora)</span>
+                          <span className="font-bold">
+                            - R$ {formatMoneyBR(modalChargesMap[d.key])}
+                          </span>
+                        </div>
+                      ))}
+                      {effectiveModalMaintItems.map((m, idx) => (
+                        <div key={`maint-${idx}`} className="flex justify-between text-danger">
+                          <span>(-) {m.description}</span>
+                          <span className="font-bold">- R$ {formatMoneyBR(m.value)}</span>
+                        </div>
+                      ))}
+                      <div className="border-t border-border pt-2 mt-2 flex justify-between text-sm font-black text-success">
+                        <span>(=) Valor Líquido a Pagar</span>
+                        <span>R$ {formatMoneyBR(modalOwnerCalc.netToOwner)}</span>
+                      </div>
+                    </div>
                   </div>
                 )}
 
                 <FormField
                   label={
                     cobrancaTargetType === 'Inquilino'
-                      ? 'Chave PIX ou Instrução para Pagamento'
+                      ? 'Chave PIX para Pagamento'
                       : 'Chave PIX / Conta Bancária do Proprietário'
                   }
                   placeholder={
                     cobrancaTargetType === 'Inquilino'
-                      ? 'Ex: Chave PIX da corretora ou instrução para pagamento'
+                      ? DEFAULT_BROKER_PIX_KEY
                       : 'Ex: PIX ou banco/agência/conta do proprietário'
                   }
                   value={cobrancaBarcodeOrPix}
@@ -2625,12 +2954,12 @@ export default function FinancialView({
 
                 <div className="space-y-2">
                   <label className="block text-[0.72rem] font-bold text-text-muted uppercase tracking-wider ml-1">
-                    Observações da Cobrança (enviadas no Lembrete e incluídas no Recibo)
+                    Observações (enviadas em Enviar Informações e incluídas no Recibo)
                   </label>
                   <textarea
                     value={cobrancaNotes}
                     onChange={e => setCobrancaNotes(e.target.value)}
-                    placeholder="Ex: Referente aluguel + rateio de água; enviar comprovante após pagamento..."
+                    placeholder="Ex: Referente aluguel + encargos do mês; enviar comprovante após pagamento..."
                     className="w-full p-3 bg-surface2 border border-border rounded-xl text-sm min-h-[75px] outline-none focus:border-primary"
                   />
                 </div>
