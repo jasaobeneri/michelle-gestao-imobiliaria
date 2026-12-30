@@ -75,12 +75,12 @@ export default function LeadsView({
     const num = formatWhatsAppNumber(lead.phone, '');
     const msg =
       lead.type === 'Captacao'
-        ? `Olá ${lead.name}! Tudo bem? Aqui é da imobiliária Michelle Machado. Recebemos o cadastro do seu imóvel (${
+        ? `Olá ${lead.name}! Tudo bem? Aqui é de Michelle Machado — Corretora de Imóveis. Recebemos o cadastro do seu imóvel (${
             lead.offeredType || 'Imóvel'
           } no bairro ${lead.offeredNeighborhood || ''}) para ${
             lead.offeredPurpose || 'avaliação'
           }. Podemos conversar?`
-        : `Olá ${lead.name}! Tudo bem? Aqui é da imobiliária Michelle Machado. Recebemos seu interesse${
+        : `Olá ${lead.name}! Tudo bem? Aqui é de Michelle Machado — Corretora de Imóveis. Recebemos seu interesse${
             lead.propertyTitle ? ` no imóvel (${lead.propertyTitle})` : ''
           }. Vamos agendar sua visita?`;
     return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;

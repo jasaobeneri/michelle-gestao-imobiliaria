@@ -30,7 +30,14 @@ import { Modal, FormField, StatusBadge, SmartImage } from './ui/Shared';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { contractSchema, ContractFormData } from '@/lib/validations/contract';
-import { formatDateBR, formatCpfCnpj, formatPhone, escapeHtml, createTempId } from '@/lib/utils';
+import {
+  formatDateBR,
+  formatCpfCnpj,
+  formatCPF,
+  formatPhone,
+  escapeHtml,
+  createTempId,
+} from '@/lib/utils';
 import { useToast } from './ui/Toast';
 import { uploadMultipleImages } from '@/lib/storage-service';
 
@@ -251,6 +258,7 @@ export default function ContractsView({
     const isCommercial = property?.type === 'Comercial';
     const agencyName = settings?.name || 'Michelle Machado';
     const agencyCreci = settings?.creci || '58340 F';
+    const agencyCpf = settings?.cnpj ? formatCPF(settings.cnpj) : '';
     const cityName = property?.city || 'Rio Grande';
     const stateUf = property?.state || 'RS';
 
@@ -271,9 +279,9 @@ export default function ContractsView({
       isCommercial ? 'COMERCIAL' : 'RESIDENCIAL'
     }
 
-ADMINISTRADORA: ${agencyName.toUpperCase()} — Corretora de Imóveis (CRECI ${agencyCreci}), telefone ${formatPhone(
-      settings?.phone
-    )}, e-mail ${settings?.email || ''}.
+CORRETORA DE IMÓVEIS / ADMINISTRADORA: ${agencyName.toUpperCase()} — Corretora de Imóveis, inscrita no CRECI sob nº ${agencyCreci}${
+      agencyCpf ? `, CPF nº ${agencyCpf}` : ''
+    }, telefone ${formatPhone(settings?.phone)}, e-mail ${settings?.email || ''}.
 
 LOCADOR(A): ${owner?.name || '[NOME DO PROPRIETÁRIO]'}, inscrito(a) no CPF/CNPJ sob nº ${
       formatCpfCnpj(owner?.cpfCnpj) || '[CPF/CNPJ]'
@@ -310,7 +318,7 @@ O aluguel mensal convencionado é de R$ ${contract.monthlyValue.toLocaleString('
       minimumFractionDigits: 2,
     })}, devendo ser pago pontualmente até o dia ${
       contract.dueDay
-    } de cada mês subsequente ao vencido, diretamente à Administradora ${agencyName}.
+    } de cada mês subsequente ao vencido, diretamente à Corretora de Imóveis ${agencyName} (CRECI ${agencyCreci}).
 § 1º — Além do aluguel, caberá ao(à) LOCATÁRIO(A) o pagamento pontual do consumo de energia elétrica, água/esgoto, IPTU${
       property?.iptuValue ? ` (estimado em R$ ${property.iptuValue.toLocaleString('pt-BR')})` : ''
     }${
@@ -409,7 +417,7 @@ ${cityName}/${stateUf}, ${new Date().toLocaleDateString('pt-BR', {
   <div class="signatures">
     <div class="sig-line"><strong>${escapeHtml(owner?.name || 'LOCADOR(A)')}</strong><br/>Locador(a)</div>
     <div class="sig-line"><strong>${escapeHtml(tenant?.name || 'LOCATÁRIO(A)')}</strong><br/>Locatário(a)</div>
-    <div class="sig-line"><strong>${escapeHtml(settings?.name || 'Administradora')}</strong><br/>Administradora — CRECI ${escapeHtml(settings?.creci || '')}</div>
+    <div class="sig-line"><strong>${escapeHtml(settings?.name || 'Michelle Machado')}</strong><br/>Corretora de Imóveis — <strong>CRECI ${escapeHtml(settings?.creci || '')}</strong></div>
     <div class="sig-line"><strong>${escapeHtml(tenant?.guarantorName || 'Testemunha / Fiador(a)')}</strong><br/>${tenant?.guarantorName ? 'Fiador(a)' : '1ª Testemunha'}</div>
   </div>
   <button class="print-btn" onclick="window.print()">Imprimir / Salvar em PDF</button>
@@ -525,7 +533,7 @@ ${cityName}/${stateUf}, ${new Date().toLocaleDateString('pt-BR', {
 </head>
 <body>
   <h1>TERMO DE VISTORIA DE ${escapeHtml(insp.type.toUpperCase())}</h1>
-  <div style="color:#64748b;">${escapeHtml(settings?.name || 'Michelle Machado')} — CRECI ${escapeHtml(settings?.creci || '')}</div>
+  <div style="color:#64748b;margin-top:4px;"><strong>${escapeHtml(settings?.name || 'Michelle Machado')}</strong> — Corretora de Imóveis · <strong style="color:#92400e;background:#fef3c7;padding:2px 10px;border-radius:999px;">CRECI ${escapeHtml(settings?.creci || '')}</strong>${settings?.cnpj ? ` · CPF: ${escapeHtml(formatCPF(settings.cnpj))}` : ''}</div>
   <div class="meta">
     <div><strong>Imóvel:</strong> ${escapeHtml(property?.address || '-')} (${escapeHtml(property?.neighborhood || '')})</div>
     <div><strong>Data da Vistoria:</strong> ${escapeHtml(formatDateBR(insp.date))}</div>
@@ -541,7 +549,7 @@ ${cityName}/${stateUf}, ${new Date().toLocaleDateString('pt-BR', {
   ${insp.generalNotes ? `<div style="margin-top:16px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;"><strong>Observações Gerais:</strong><br/>${escapeHtml(insp.generalNotes)}</div>` : ''}
   ${photosHtml}
   <div class="sigs">
-    <div class="sig"><strong>${escapeHtml(settings?.name || 'Locador / Administradora')}</strong><br/>Vistoriador / Administradora</div>
+    <div class="sig"><strong>${escapeHtml(settings?.name || 'Michelle Machado')}</strong><br/>Corretora de Imóveis — <strong>CRECI ${escapeHtml(settings?.creci || '')}</strong></div>
     <div class="sig"><strong>${escapeHtml(tenant?.name || 'Locatário(a)')}</strong><br/>Locatário(a) — De acordo</div>
   </div>
   <button class="print-btn" onclick="window.print()">Imprimir Laudo</button>

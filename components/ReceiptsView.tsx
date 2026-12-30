@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { Receipt, Tenant, Owner, Property, AppSettings } from '@/lib/types';
 import { Modal } from './ui/Shared';
-import { formatPhone, escapeHtml, formatDateBR, formatWhatsAppNumber } from '@/lib/utils';
+import { formatPhone, formatCPF, escapeHtml, formatDateBR, formatWhatsAppNumber } from '@/lib/utils';
 
 export default function ReceiptsView({
   receipts,
@@ -116,7 +116,7 @@ export default function ReceiptsView({
     const safeLogo =
       settings.logo && /^https?:\/\//i.test(settings.logo) ? escapeHtml(settings.logo) : '';
     const safeCompanyName = escapeHtml(settings.name);
-    const safeCnpj = escapeHtml(settings.cnpj);
+    const safeCpf = escapeHtml(formatCPF(settings.cnpj || ''));
     const safeCreci = escapeHtml(settings.creci);
     const safePhone = escapeHtml(formatPhone(settings.phone));
     const safeNumber = escapeHtml(receipt.number);
@@ -331,9 +331,10 @@ export default function ReceiptsView({
         <div class="company-details">
           ${safeLogo ? `<img src="${safeLogo}" alt="${safeCompanyName}" style="max-height: 60px; max-width: 180px; object-fit: contain; margin-bottom: 10px;" />` : ''}
           <h1>${safeCompanyName}</h1>
-          <div style="margin-top: 8px; font-size: 14px; color: var(--muted); line-height: 1.7;">
-            ${safeCnpj ? `CNPJ: <strong>${safeCnpj}</strong> <br>` : ''}
-            ${safeCreci ? `CRECI: <strong>${safeCreci}</strong> <br>` : ''}
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; color: var(--muted); margin-top: 2px;">Corretora de Imóveis</div>
+          <div style="margin-top: 8px; font-size: 14px; color: var(--muted); line-height: 1.8;">
+            ${safeCreci ? `<span style="display:inline-block;padding:2px 12px;border-radius:999px;background:#fef3c7;color:#92400e;font-weight:800;margin-bottom:4px;">CRECI ${safeCreci}</span><br>` : ''}
+            ${safeCpf ? `CPF: <strong>${safeCpf}</strong> <br>` : ''}
             ${safePhone ? `Telefone: <strong>${safePhone}</strong>` : ''}
           </div>
         </div>
@@ -395,8 +396,8 @@ export default function ReceiptsView({
 
       <div style="margin-top: 70px; text-align: center;">
         <div style="width: 300px; border-top: 1px solid #94a3b8; margin: 0 auto 8px auto;"></div>
-        <div style="font-size: 14px; font-weight: 700; color: var(--primary);">${safeCompanyName}</div>
-        ${safeCreci ? `<div style="font-size: 12px; color: var(--muted);">CRECI ${safeCreci}</div>` : ''}
+        <div style="font-size: 14px; font-weight: 700; color: var(--primary);">${safeCompanyName} — Corretora de Imóveis</div>
+        ${safeCreci ? `<div style="font-size: 13px; font-weight: 800; color: #92400e; margin-top: 2px;">CRECI ${safeCreci}</div>` : ''}
       </div>
     </div>
   </div>

@@ -109,8 +109,20 @@ export default function PropertyPublicPageClient({
           >
             <ArrowLeft size={18} /> Voltar para Imóveis
           </Link>
-          <div className="text-base sm:text-lg font-black tracking-tight text-primary">
-            {settings.name}
+          <div className="flex items-center gap-2">
+            <div className="text-right sm:text-center">
+              <div className="text-sm sm:text-base font-black tracking-tight text-primary leading-tight">
+                {settings.name}
+              </div>
+              <div className="text-[0.6rem] font-bold uppercase tracking-widest text-text-muted hidden sm:block">
+                Corretora de Imóveis
+              </div>
+            </div>
+            {settings.creci && (
+              <span className="px-2.5 py-1 rounded-full bg-primary/15 border border-primary/40 text-primary text-[0.65rem] font-black uppercase tracking-wider">
+                CRECI {settings.creci}
+              </span>
+            )}
           </div>
           <button
             type="button"

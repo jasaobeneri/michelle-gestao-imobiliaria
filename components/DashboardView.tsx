@@ -207,7 +207,7 @@ export default function DashboardView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-sm text-text-muted">Visão geral da carteira imobiliária</p>
+          <p className="text-sm text-text-muted">Visão geral da carteira — Corretora de Imóveis</p>
         </div>
         <div className="flex gap-2">
           <button

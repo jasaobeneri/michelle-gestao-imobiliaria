@@ -17,7 +17,7 @@ import {
 import { Panel, StatusBadge } from './ui/Shared';
 import { Payment, Contract, Tenant, Owner, Property, AppSettings } from '@/lib/types';
 import { currentCompetence } from '@/lib/financialUtils';
-import { formatCpfCnpj, formatPhone, formatDateBR, escapeHtml } from '@/lib/utils';
+import { formatCpfCnpj, formatCPF, formatPhone, formatDateBR, escapeHtml } from '@/lib/utils';
 
 type ReportType = 'financial' | 'irpf' | 'properties' | 'contracts' | 'tenants';
 type QuickFilter = 'all' | 'expiring' | 'overdue' | 'paid';
@@ -165,7 +165,7 @@ export default function ReportsView({
 </head>
 <body>
   <h1>DEMONSTRATIVO ANUAL DE RENDIMENTOS DE LOCAÇÃO (IRPF ${escapeHtml(irpfYear)})</h1>
-  <div style="color:#64748b;margin-top:4px;">Administradora: <strong>${escapeHtml(settings?.name || 'Michelle Machado')}</strong> — CRECI ${escapeHtml(settings?.creci || '')} ${settings?.cnpj ? `• CNPJ/CPF: ${escapeHtml(settings.cnpj)}` : ''}</div>
+  <div style="color:#64748b;margin-top:6px;">Corretora de Imóveis: <strong>${escapeHtml(settings?.name || 'Michelle Machado')}</strong> — <strong style="color:#92400e;background:#fef3c7;padding:2px 10px;border-radius:999px;">CRECI ${escapeHtml(settings?.creci || '')}</strong> ${settings?.cnpj ? `• CPF: <strong>${escapeHtml(formatCPF(settings.cnpj))}</strong>` : ''}</div>
   <div class="box">
     <div><strong>Ano-Calendário:</strong> ${escapeHtml(irpfYear)}</div>
     <div><strong>Beneficiário (Locador):</strong> ${escapeHtml(selectedOwner ? `${selectedOwner.name} (${formatCpfCnpj(selectedOwner.cpfCnpj)})` : 'Todos os Proprietários')}</div>

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { Panel, FormField } from './ui/Shared';
 import { AdminUser, AppSettings, User } from '@/lib/types';
-import { formatCpfCnpj, formatPhone } from '@/lib/utils';
+import { formatCPF, formatPhone } from '@/lib/utils';
 import { getSupabase } from '@/lib/supabase';
 import { useToast } from './ui/Toast';
 
@@ -356,7 +356,7 @@ export default function SettingsView({
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Configurações</h1>
         <p className="text-sm text-text-muted">
-          Gerencie dados da imobiliária, administradores e segurança de acesso
+          Gerencie os dados da Corretora de Imóveis, administradores e segurança de acesso
         </p>
       </div>
 
@@ -387,7 +387,7 @@ export default function SettingsView({
 
       {activeTab === 'general' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Panel title="Dados da Imobiliária" icon={<Building2 size={18} />}>
+          <Panel title="Dados da Corretora de Imóveis" icon={<Building2 size={18} />}>
             <div className="space-y-4">
               <div className="p-4 bg-surface2 border border-border rounded-xl space-y-3">
                 <div className="flex items-center gap-4">
@@ -406,7 +406,7 @@ export default function SettingsView({
                     )}
                   </div>
                   <div className="flex-1">
-                    <div className="text-sm font-bold mb-1">Logo da Imobiliária</div>
+                    <div className="text-sm font-bold mb-1">Logo da Corretora de Imóveis</div>
                     <div className="text-[0.65rem] text-text-muted">
                       Insira qualquer URL de imagem online. Proporção recomendada: 1:1 ou 2:1.
                     </div>
@@ -421,22 +421,37 @@ export default function SettingsView({
               </div>
 
               <FormField
-                label="Nome da Imobiliária"
+                label="Nome da Corretora de Imóveis"
                 value={settings.name}
                 onChange={e => onUpdateSettings({ ...settings, name: e.target.value })}
               />
+
+              <div className="p-4 bg-primary/10 border border-primary/35 rounded-xl space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[0.7rem] font-black uppercase tracking-wider text-primary">
+                    Registro Profissional em Destaque
+                  </span>
+                  {settings.creci && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-primary text-white text-[0.65rem] font-black uppercase tracking-wider">
+                      CRECI {settings.creci}
+                    </span>
+                  )}
+                </div>
+                <FormField
+                  label="CRECI *"
+                  value={settings.creci}
+                  onChange={e => onUpdateSettings({ ...settings, creci: e.target.value })}
+                  placeholder="Ex: 58340 F"
+                />
+              </div>
+
               <FormField
-                label="CNPJ / CPF"
-                value={settings.cnpj || ''}
+                label="CPF da Corretora"
+                value={formatCPF(settings.cnpj || '')}
                 onChange={e =>
-                  onUpdateSettings({ ...settings, cnpj: formatCpfCnpj(e.target.value) })
+                  onUpdateSettings({ ...settings, cnpj: formatCPF(e.target.value) })
                 }
-                placeholder="00.000.000/0000-00"
-              />
-              <FormField
-                label="CRECI"
-                value={settings.creci}
-                onChange={e => onUpdateSettings({ ...settings, creci: e.target.value })}
+                placeholder="000.000.000-00"
               />
               <FormField
                 label="Telefone / WhatsApp de Contato"
@@ -453,8 +468,8 @@ export default function SettingsView({
                 onChange={e => onUpdateSettings({ ...settings, email: e.target.value })}
               />
               <FormField
-                label="Chave PIX da Imobiliária (usada nas cobranças por WhatsApp)"
-                placeholder="CNPJ, E-mail, Celular ou Chave Aleatória"
+                label="Chave PIX da Corretora (usada nas cobranças por WhatsApp)"
+                placeholder="CPF, E-mail, Celular ou Chave Aleatória"
                 value={settings.pixKey || ''}
                 onChange={e => onUpdateSettings({ ...settings, pixKey: e.target.value })}
               />
@@ -477,8 +492,8 @@ export default function SettingsView({
               <div className="space-y-4">
                 <p className="text-sm text-text-soft leading-relaxed">
                   Gere a qualquer momento uma cópia completa de segurança com todos os cadastros da
-                  imobiliária (Proprietários, Imóveis, Inquilinos, Contratos, Vistorias, Leads,
-                  Financeiro e Recibos).
+                  Corretora de Imóveis (Proprietários, Imóveis, Inquilinos, Contratos, Vistorias,
+                  Leads, Financeiro e Recibos).
                 </p>
                 <div className="grid grid-cols-2 gap-3 p-4 bg-surface2 border border-border rounded-2xl text-xs">
                   <div>
@@ -523,7 +538,7 @@ export default function SettingsView({
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = url;
-                    a.download = `backup-imobiliaria-${dateStr}.json`;
+                    a.download = `backup-corretora-${dateStr}.json`;
                     a.click();
                     URL.revokeObjectURL(url);
                     toast.success('Backup completo baixado com sucesso!');
@@ -591,7 +606,7 @@ export default function SettingsView({
                 <FormField
                   label="E-mail de Acesso"
                   type="email"
-                  placeholder="admin@imobiliaria.com"
+                  placeholder="contato@michellecorretoradeimoveis.com.br"
                   value={adminEmail}
                   onChange={e => setAdminEmail(e.target.value)}
                   required

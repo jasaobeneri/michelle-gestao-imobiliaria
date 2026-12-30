@@ -37,6 +37,7 @@ import {
   createTempId,
   escapeHtml,
   formatPhone,
+  formatCPF,
   compareCodes,
   normalizeOwnerBaseCode,
 } from '@/lib/utils';
@@ -716,7 +717,7 @@ export default function FinancialView({
     } referente a *${compBR}* (${financials.property.address} — Inq. ${tenant.name}):${dueInfo}\n\n• Aluguel Bruto: R$ ${financials.grossForOwner.toLocaleString(
       'pt-BR',
       { minimumFractionDigits: 2 }
-    )}\n• (-) Taxas Imobiliária: R$ ${financials.totalAgencyFees.toLocaleString('pt-BR', {
+    )}\n• (-) Taxas da Corretora: R$ ${financials.totalAgencyFees.toLocaleString('pt-BR', {
       minimumFractionDigits: 2,
     })}\n${maintLines}• *(=) Valor Líquido: R$ ${financials.netRepasse.toLocaleString('pt-BR', {
       minimumFractionDigits: 2,
@@ -882,7 +883,7 @@ export default function FinancialView({
       settings.logo && /^https?:\/\//i.test(settings.logo) ? escapeHtml(settings.logo) : '';
     const safeAgency = escapeHtml(settings.name);
     const safeCreci = escapeHtml(settings.creci);
-    const safeCnpj = escapeHtml(settings.cnpj);
+    const safeCpf = escapeHtml(formatCPF(settings.cnpj || ''));
     const safeAgencyPhone = escapeHtml(formatPhone(settings.phone));
 
     const isTenantDoc = targetType === 'Inquilino';
@@ -1005,7 +1006,7 @@ export default function FinancialView({
               })}`,
             ],
             [
-              '(-) Taxas da Imobiliária',
+              '(-) Taxas da Corretora',
               `- R$ ${computedOwnerAgencyFees.toLocaleString('pt-BR', {
                 minimumFractionDigits: 2,
               })}`,
@@ -1053,8 +1054,9 @@ export default function FinancialView({
       <div>
         ${safeLogo ? `<img src="${safeLogo}" alt="${safeAgency}" style="max-height:54px;max-width:170px;object-fit:contain;margin-bottom:8px;" />` : ''}
         <h1 class="title">${safeAgency}</h1>
-        <div style="font-size:12.5px;color:#64748b;margin-top:4px;">
-          ${safeCreci ? `CRECI: ${safeCreci} ` : ''}${safeCnpj ? `· CNPJ: ${safeCnpj} ` : ''}${safeAgencyPhone ? `· Tel: ${safeAgencyPhone}` : ''}
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#64748b;margin-top:2px;">Corretora de Imóveis</div>
+        <div style="font-size:12.5px;color:#64748b;margin-top:6px;">
+          ${safeCreci ? `<span style="display:inline-block;padding:2px 10px;border-radius:999px;background:#fef3c7;color:#92400e;font-weight:800;margin-right:6px;">CRECI ${safeCreci}</span>` : ''}${safeCpf ? `CPF: <strong>${safeCpf}</strong> ` : ''}${safeAgencyPhone ? `· Tel: ${safeAgencyPhone}` : ''}
         </div>
       </div>
       <div style="text-align:right;">
@@ -1138,7 +1140,7 @@ export default function FinancialView({
     const safeLogo =
       settings.logo && /^https?:\/\//i.test(settings.logo) ? escapeHtml(settings.logo) : '';
     const safeCompanyName = escapeHtml(settings.name);
-    const safeCnpj = escapeHtml(settings.cnpj);
+    const safeCpf = escapeHtml(formatCPF(settings.cnpj || ''));
     const safeCreci = escapeHtml(settings.creci);
     const safePhone = escapeHtml(formatPhone(settings.phone));
     const safeNumber = escapeHtml(receipt.number);
@@ -1181,8 +1183,9 @@ export default function FinancialView({
       <div>
         ${safeLogo ? `<img src="${safeLogo}" alt="${safeCompanyName}" style="max-height:56px;max-width:170px;object-fit:contain;margin-bottom:8px;" />` : ''}
         <h1 style="margin:0;font-size:24px;font-weight:900;">${safeCompanyName}</h1>
-        <div style="margin-top:6px;font-size:13px;color:#64748b;">
-          ${safeCnpj ? `CNPJ: <strong>${safeCnpj}</strong> · ` : ''}${safeCreci ? `CRECI: <strong>${safeCreci}</strong> · ` : ''}${safePhone ? `Tel: <strong>${safePhone}</strong>` : ''}
+        <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#64748b;margin-top:2px;">Corretora de Imóveis</div>
+        <div style="margin-top:8px;font-size:13px;color:#64748b;">
+          ${safeCreci ? `<span style="display:inline-block;padding:2px 10px;border-radius:999px;background:#fef3c7;color:#92400e;font-weight:800;margin-right:6px;">CRECI ${safeCreci}</span>` : ''}${safeCpf ? `CPF: <strong>${safeCpf}</strong> · ` : ''}${safePhone ? `Tel: <strong>${safePhone}</strong>` : ''}
         </div>
       </div>
       <div style="text-align:right;">
@@ -1224,8 +1227,8 @@ export default function FinancialView({
 
     <div style="margin-top:56px;text-align:center;">
       <div style="width:280px;border-top:1px solid #94a3b8;margin:0 auto 6px auto;"></div>
-      <div style="font-size:13.5px;font-weight:800;">${safeCompanyName}</div>
-      ${safeCreci ? `<div style="font-size:12px;color:#64748b;">CRECI ${safeCreci}</div>` : ''}
+      <div style="font-size:13.5px;font-weight:800;">${safeCompanyName} — Corretora de Imóveis</div>
+      ${safeCreci ? `<div style="font-size:12.5px;font-weight:800;color:#92400e;margin-top:2px;">CRECI ${safeCreci}</div>` : ''}
     </div>
   </div>
   <button class="print-btn" onclick="window.print()">Imprimir / Salvar PDF</button>
@@ -1396,7 +1399,7 @@ export default function FinancialView({
                 selectedCobrancaTenant.name
               }\n• Aluguel Bruto: R$ ${Number(cobrancaBaseValue || 0).toLocaleString('pt-BR', {
                 minimumFractionDigits: 2,
-              })}\n• (-) Taxas da Imobiliária: R$ ${computedOwnerAgencyFees.toLocaleString(
+              })}\n• (-) Taxas da Corretora: R$ ${computedOwnerAgencyFees.toLocaleString(
                 'pt-BR',
                 { minimumFractionDigits: 2 }
               )}\n${maintReceiptLines}• (=) Valor Líquido Repassado: R$ ${nextOwnerCharge.totalValue.toLocaleString(
@@ -2520,7 +2523,7 @@ export default function FinancialView({
 
                     <div className="p-3.5 bg-surface2 border border-border rounded-xl flex justify-between items-center text-xs">
                       <span className="text-text-muted font-bold uppercase">
-                        (-) Taxas da Imobiliária ({selectedCobrancaFinancials.owner?.commission ?? 10}
+                        (-) Taxas da Corretora ({selectedCobrancaFinancials.owner?.commission ?? 10}
                         %)
                       </span>
                       <span className="font-black text-danger">
@@ -2613,7 +2616,7 @@ export default function FinancialView({
                   }
                   placeholder={
                     cobrancaTargetType === 'Inquilino'
-                      ? 'Ex: Chave PIX da imobiliária ou link/código para pagamento'
+                      ? 'Ex: Chave PIX da corretora ou instrução para pagamento'
                       : 'Ex: PIX ou banco/agência/conta do proprietário'
                   }
                   value={cobrancaBarcodeOrPix}

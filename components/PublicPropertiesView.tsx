@@ -275,8 +275,20 @@ export default function PublicPropertiesView({
       {/* Header */}
       <header className="bg-surface/80 backdrop-blur-xl border-b border-border sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
-          <div className="text-base sm:text-lg font-black tracking-tight text-primary truncate">
-            {settings.name}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="min-w-0">
+              <div className="text-base sm:text-lg font-black tracking-tight text-primary truncate leading-tight">
+                {settings.name}
+              </div>
+              <div className="text-[0.62rem] font-bold uppercase tracking-widest text-text-muted hidden sm:block">
+                Corretora de Imóveis
+              </div>
+            </div>
+            {settings.creci && (
+              <span className="px-2.5 py-1 rounded-full bg-primary/15 border border-primary/40 text-primary text-[0.68rem] font-black uppercase tracking-wider shrink-0">
+                CRECI {settings.creci}
+              </span>
+            )}
           </div>
           <nav className="flex items-center gap-4 sm:gap-6">
             <button type="button" className="text-sm font-bold text-primary transition-all">
@@ -1105,9 +1117,17 @@ export default function PublicPropertiesView({
       {/* Footer */}
       <footer className="bg-surface border-t border-border py-8 px-6">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-text-muted text-[0.7rem]">
-            © {new Date().getFullYear()} {settings.name}. Todos os direitos reservados.
-          </p>
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 text-center md:text-left">
+            <p className="text-text-muted text-xs">
+              © {new Date().getFullYear()} <strong className="text-text">{settings.name}</strong> —
+              Corretora de Imóveis.
+            </p>
+            {settings.creci && (
+              <span className="px-2.5 py-0.5 rounded-full bg-primary/15 border border-primary/35 text-primary text-[0.68rem] font-black uppercase tracking-wider">
+                CRECI {settings.creci}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-5">
             <a
               href="https://www.instagram.com/michellemachadocorretora/"

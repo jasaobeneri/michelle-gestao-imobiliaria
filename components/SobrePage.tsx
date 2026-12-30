@@ -31,8 +31,22 @@ export default function SobrePage({
     <div className="min-h-screen bg-bg text-text flex flex-col">
       {/* Header */}
       <header className="bg-surface/80 backdrop-blur-xl border-b border-border sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="text-lg font-black tracking-tight text-primary">{settings.name}</div>
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="min-w-0">
+              <div className="text-base sm:text-lg font-black tracking-tight text-primary truncate leading-tight">
+                {settings.name}
+              </div>
+              <div className="text-[0.62rem] font-bold uppercase tracking-widest text-text-muted hidden sm:block">
+                Corretora de Imóveis
+              </div>
+            </div>
+            {settings.creci && (
+              <span className="px-2.5 py-1 rounded-full bg-primary/15 border border-primary/40 text-primary text-[0.68rem] font-black uppercase tracking-wider shrink-0">
+                CRECI {settings.creci}
+              </span>
+            )}
+          </div>
           <nav className="flex items-center gap-6">
             <button
               type="button"
@@ -63,11 +77,17 @@ export default function SobrePage({
 
       <main className="max-w-7xl w-full mx-auto px-6 py-12 flex-1">
         <section className="text-center mb-16">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-primary/15 border border-primary/40 text-primary text-xs font-black uppercase tracking-widest mb-5 shadow-sm">
+            Corretora de Imóveis {settings.creci ? `· CRECI ${settings.creci}` : ''}
+          </div>
           <h1 className="text-4xl md:text-5xl font-black tracking-tight mb-6">{settings.name}</h1>
           <p className="text-text-muted text-lg max-w-2xl mx-auto leading-relaxed">
-            {settings.name}, corretora de imóveis com sólida experiência no mercado, inscrita no{' '}
-            <span className="font-bold text-text">CRECI {settings.creci}</span>. Dedicada a realizar
-            o sonho da casa própria e facilitar a gestão de aluguéis.
+            {settings.name}, Corretora de Imóveis com sólida experiência no mercado, inscrita no{' '}
+            <span className="font-black text-primary px-2 py-0.5 rounded-md bg-primary/10 border border-primary/30">
+              CRECI {settings.creci}
+            </span>
+            . Dedicada a realizar o sonho da casa própria e facilitar a administração e locação de
+            imóveis com transparência e segurança.
           </p>
         </section>
 
@@ -173,9 +193,17 @@ export default function SobrePage({
       {/* Footer */}
       <footer className="bg-surface border-t border-border py-8 px-6">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-text-muted text-[0.7rem]">
-            © {new Date().getFullYear()} {settings.name}. Todos os direitos reservados.
-          </p>
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5">
+            <p className="text-text-muted text-xs">
+              © {new Date().getFullYear()} <strong className="text-text">{settings.name}</strong> —
+              Corretora de Imóveis.
+            </p>
+            {settings.creci && (
+              <span className="px-2.5 py-0.5 rounded-full bg-primary/15 border border-primary/35 text-primary text-[0.68rem] font-black uppercase tracking-wider">
+                CRECI {settings.creci}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-5">
             <a
               href="https://www.instagram.com/michellemachadocorretora/"

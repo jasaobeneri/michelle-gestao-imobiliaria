@@ -668,20 +668,25 @@ export default function MichelleApp() {
                 <Home size={48} className="text-primary" />
               )}
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5 flex flex-col items-center">
               <div className="text-2xl font-black tracking-tight text-primary uppercase leading-tight">
                 {settings.name}
               </div>
-              <div className="text-[0.7rem] font-bold tracking-[0.4em] text-text-muted uppercase">
-                Gestão Imobiliária
+              <div className="text-[0.7rem] font-bold tracking-[0.28em] text-text-muted uppercase">
+                Corretora de Imóveis
               </div>
+              {settings.creci && (
+                <span className="mt-1 inline-flex items-center px-3 py-1 rounded-full bg-primary/15 border border-primary/40 text-primary text-xs font-black tracking-wider uppercase shadow-sm">
+                  CRECI {settings.creci}
+                </span>
+              )}
             </div>
           </div>
 
           {authMode === 'login' ? (
             <>
               <p className="text-[0.85rem] text-text-muted mb-6 text-center">
-                Sistema de Gestão Imobiliária Avançada
+                Painel Administrativo — Corretora de Imóveis
               </p>
 
               <form onSubmit={handleLoginFormSubmit} className="space-y-4">
@@ -939,13 +944,18 @@ export default function MichelleApp() {
               )}
             </div>
 
-            <div className="mt-4 text-center">
+            <div className="mt-4 text-center flex flex-col items-center">
               <div className="text-sm font-black tracking-tight text-primary uppercase">
                 {settings.name}
               </div>
-              <div className="text-[0.6rem] font-bold tracking-[0.3em] text-text-muted uppercase mt-1">
-                Gestão Imobiliária
+              <div className="text-[0.6rem] font-bold tracking-[0.22em] text-text-muted uppercase mt-1">
+                Corretora de Imóveis
               </div>
+              {settings.creci && (
+                <span className="mt-2 inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary/15 border border-primary/35 text-primary text-[0.65rem] font-black tracking-wider uppercase">
+                  CRECI {settings.creci}
+                </span>
+              )}
             </div>
           </div>
         </div>

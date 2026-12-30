@@ -17,20 +17,20 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Michelle Machado | Corretora de Imóveis & Gestão Imobiliária',
+  title: 'Michelle Machado | Corretora de Imóveis — CRECI 58340 F',
   description:
-    'Aluguel, venda e gestão completa de imóveis residenciais e comerciais em Rio Grande/RS. Atendimento personalizado com Michelle Machado (CRECI 58340 F).',
+    'Aluguel, venda e administração completa de imóveis residenciais e comerciais em Rio Grande/RS. Atendimento personalizado com Michelle Machado — Corretora de Imóveis (CRECI 58340 F).',
   keywords: [
     'imóveis Rio Grande RS',
     'aluguel Rio Grande',
     'venda de imóveis Rio Grande',
-    'Michelle Machado corretora',
-    'gestão imobiliária',
+    'Michelle Machado corretora de imóveis',
+    'CRECI 58340 F',
   ],
   openGraph: {
-    title: 'Michelle Machado - Corretora de Imóveis',
+    title: 'Michelle Machado - Corretora de Imóveis | CRECI 58340 F',
     description:
-      'Aluguel, venda e administração completa de imóveis em Rio Grande/RS.',
+      'Aluguel, venda e administração completa de imóveis em Rio Grande/RS — CRECI 58340 F.',
     locale: 'pt_BR',
     type: 'website',
   },
